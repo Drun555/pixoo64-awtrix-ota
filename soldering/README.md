@@ -5,7 +5,7 @@
 
 1. Install [esptool 5.x](https://docs.espressif.com/projects/esptool/en/latest/esp32/installation.html)
 2. Get the **3.3 V TTL** USB-to-UART adapter, three wires and a jumper
-3. Download "AWTRIX-Pixoo64-c9bd259.bin" from this repo and rename it to `awtrix.bin`.
+3. Download ["AWTRIX-Pixoo64-c9bd259.bin"](https://github.com/Drun555/pixoo64-awtrix-ota/blob/main/AWTRIX-Pixoo64-c9bd259.bin) and rename it to `awtrix.bin`.
 
 ## 1. Wire the adapter
 
