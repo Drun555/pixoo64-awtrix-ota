@@ -24,7 +24,7 @@ Take a look at [flashing through UART](https://github.com/Drun555/pixoo64-awtrix
    | `app.divoom-gz.com` | your computer IP |
    | `f.divoom-gz.com` | your computer IP |
 
-3. Download [last release of the server](https://github.com/Drun555/pixoo64-awtrix-ota/releases/) and AWTRIX-Pixoo64-c9bd259.bin from this repo, then place it next to the `awtrix-ota` executable.
+3. Download [last release of the server](https://github.com/Drun555/pixoo64-awtrix-ota/releases/) and [AWTRIX-Pixoo64-c9bd259.bin](https://github.com/Drun555/pixoo64-awtrix-ota/blob/main/AWTRIX-Pixoo64-c9bd259.bin) from this repo, then place it next to the `awtrix-ota` executable.
 
 4. **Flush the DNS cache on your computer:**
    - Windows: `ipconfig /flushdns`
