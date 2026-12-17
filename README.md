@@ -10,7 +10,7 @@ Flashing AWTRIX firmware onto a stock Pixoo 64 through a fake Divoom update serv
 
 ## Setup
 
-1. **Find your computer and Pixoo IPs.** Check your router's DHCP list.
+1. **Find your computer local IP.** 
 
 2. **Reroute Divoom domains to your computer IP via DNS on your router** (AdGuard Home, Pi-hole, dnsmasq, or your router's DNS settings):
 
