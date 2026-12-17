@@ -6,7 +6,7 @@
 > [!WARNING]
 > Current AWTRIX firmware tested on 92 revision of Pixoo 64. If our server tells you about hardware revision mismatch, it will be extremely wise to abort. 
 
-Flashing AWTRIX firmware onto a stock Pixoo 64 through a fake Divoom update server.
+Flashing AWTRIX firmware onto a stock Pixoo 64 (revision 2, without SD card) through a fake Divoom update server.
 
 ## Setup
 
