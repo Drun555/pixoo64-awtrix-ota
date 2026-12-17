@@ -1,4 +1,6 @@
-Up to this day, there wasn't really AWTRIX devices that support with 64*64, so there wasn't any "scripts". I made a few. 
+Up to this day, there wasn't really AWTRIX devices that support with 64*64, so there wasn't any "scripts". I made a few with GPT for myself (all but Aquarium, it was only adapted for 64*64). 
+
+Take a look at other ones at [Awtrix Hub](https://awtrix.de/scripts), they are awesome!
 
 | GIF | Name | Description |
 |:---:|:---|:---|
