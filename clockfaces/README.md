@@ -3,7 +3,7 @@ Up to this day, there wasn't really AWTRIX devices that support with 64*64, so t
 | GIF | Name | Description |
 |:---:|:---|:---|
 | ![AnyTetris](AnyTetris_64x64.gif) | [AnyTetris](AnyTetris.ax) | A game of Tetris that plays itself |
-| ![EmberFire](EmberFire_64x64.gif) | [EmberFire](EmberFire.ax) | Rising flames and drifting embers |
+| ![EmberFire](EmberFire_64x64.gif) | [EmberFire](EmberFire.ax) | Dynamic, configurable flame and drifting embers. |
 | ![Horizon](Horizon_64x64.gif) | [Horizon](Horizon.ax) | macOS inspired abstract flight over rolling hills |
 | ![Makapix](Makapix_64x64.gif) | [Makapix](Makapix.ax) | Daily animations from Makapix Club |
 | ![Mystify](Mystify_64x64.gif) | [Mystify](Mystify.ax) | Windows 7 screensaver |
