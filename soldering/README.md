@@ -1,4 +1,5 @@
-As a introduction - sorry. It was my second soldering job in my life, and I don't really like writing guides. Hope you'll succeed.
+> [!TIP]
+> As introduction - sorry. It was my second soldering job in my life, and I don't really like writing guides. Hope you'll succeed.
 
 ## Prerequisites
 
