@@ -1,11 +1,10 @@
 # AWTRIX OTA for Pixoo 64
 
-> [!CAUTION]
+> [!TIP]
 > This tool is vibecoded. Only you are in charge of any consequences. God speed.
-> If it fails, then you'll have to flash AWTRIX through UART.
 
 > [!WARNING]
-> Current AWTRIX firmware tested on 92 revision of Pixoo 64. If our server tells you about hardware revision mismatch, it will be wise to abort. Author can try to help you, but you'll need to dump your original firmware with UART.
+> Current AWTRIX firmware tested on 92 revision of Pixoo 64. If our server tells you about hardware revision mismatch, it will be extremely wise to abort. 
 
 Flashing AWTRIX firmware onto a stock Pixoo 64 through a fake Divoom update server.
 
