@@ -1,4 +1,4 @@
-# Pixoo 64 Clock Faces
+Up to this day, there wasn't really AWTRIX devices that support with 64*64, so there wasn't any "scripts". I made a few. 
 
 | GIF | Name | Description |
 |:---:|:---|:---|
