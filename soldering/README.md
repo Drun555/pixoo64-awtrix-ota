@@ -53,6 +53,6 @@ esptool -p COM5 -b 460800 read-flash 0 ALL pixoo-stock.bin
 esptool -p COM5 -b 460800 write-flash 0x10000 awtrix.bin 0x290000 awtrix.bin
 ```
 
-Wait for both writes to verify. Unplug both devices, disconnect UART and reconnect USB-C with IO0 free.
+Wait for both writes to verify. You can disconnect the adapter and replug the power to the board.
 
 Join `awtrixng-xxxxxx` Wi-Fi network, open [192.168.4.1](http://192.168.4.1/), enter your Wi-Fi details and select **Save**, then reboot. Congratulations!
