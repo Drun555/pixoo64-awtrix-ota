@@ -1,5 +1,7 @@
 # AWTRIX OTA for Pixoo 64
 
+[Firmware source files](https://github.com/Drun555/awtrix-ng/tree/pixoo64) - [Showcase clockfaces]()
+
 > [!TIP]
 > This tool is vibecoded. Only you are in charge of any consequences. God speed.
 
