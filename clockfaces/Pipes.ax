@@ -1,0 +1,122 @@
+# @name Pipes
+# @display 64x64
+# @desc A growing maze of slim polished pipes with seamless bends.
+# @version 2.0.0
+# @config speed slider "Growth speed" min=40 max=200 default=100 unit=%
+# @config density slider "Pipes" min=6 max=18 default=14
+
+import math
+
+class Pipes
+  var speed,used,pipes,inks,last,dirs
+  def init()
+    self.speed=clamp(int(num(store.get("speed",100),100)),40,200)
+    var count=clamp(int(num(store.get("density",14),14)),6,18)
+    self.last=-1 self.dirs=[1,15,-1,-15]
+    # The border cells are reserved, so a walk cannot wrap onto the next row.
+    self.used=[] self.pipes=[] self.inks=[]
+    for i:0..224 self.used.push(i%15==0 || i%15==14 || i<15 || i>=210) end
+    for hue:[3,204,44,154,270,337,182,28,226,93,305,11,166,256,57,351,192,132]
+      var shades=[]
+      for i:1..8
+        shades.push([hsv(hue,37,12*i),hsv(hue,89,12*i),hsv(hue,96,5*i)])
+      end
+      self.inks.push(shades)
+    end
+    for i:0..count-1
+      var pipe=[[],[],0,0,i]
+      self.pipes.push(pipe)
+      self.route(pipe)
+      # Stagger the initial lengths. Subsequent pipes grow from scratch.
+      pipe[2]=math.rand()%(1+pipe[3]*34)
+    end
+  end
+
+  def route(p)
+    var used=self.used var dirs=self.dirs
+    for node:p[0] used[node]=false end
+    var path=[] var runs=[]
+    p[0]=path p[1]=runs p[2]=0 p[3]=0
+    var cell=16+math.rand()%193
+    # Prefer space with room for at least one straight run.
+    var start=-1
+    for j:1..64
+      if !used[cell]
+        if start<0 start=cell end
+        if (!used[cell-1] && !used[cell+1]) || (!used[cell-15] && !used[cell+15])
+          start=cell break
+        end
+      end
+      cell=16+(cell-16+47)%193
+    end
+    if start<0 return end
+    cell=start
+    used[cell]=true path.push(cell)
+    var dir=-1
+    var limit=9+math.rand()%10
+    for j:1..limit
+      var first=math.rand()%4
+      if dir>=0 && math.rand()%100<48 first=dir end
+      var step=math.rand()%2 ? 1 : 3
+      var d=-1
+      for k:0..3
+        var next=(first+step*k)&3
+        if !used[cell+dirs[next]] d=next break end
+      end
+      if d<0 break end
+      var x=(cell%15)*5-3 var y=(cell/15)*5-3
+      if d!=dir
+        runs.push([x,y,d,0])
+        dir=d
+      end
+      runs[-1][3]+=5
+      cell+=dirs[dir]
+      path.push(cell) used[cell]=true
+    end
+    p[3]=(size(path)-1)*5
+    p[4]=(p[4]+7)%18
+    if p[3]==0 used[start]=false p[0]=[] end
+  end
+
+  def draw()
+    var now=now_ms()
+    var dt=self.last<0 || now<self.last ? 0 : min(180,now-self.last)*self.speed/100
+    self.last=now
+    clear(0x000008)
+    for p:self.pipes
+      p[2]+=dt
+      var age=p[2]
+      var len=p[3]
+      var wait=len==0 ? 0 : 1850+len*18
+      var rest=age-52*len-wait
+      if rest>=720
+        self.route(p)
+        continue
+      end
+      if len==0 continue end
+      var ink=self.inks[p[4]][7-max(0,rest)/90]
+      var left=1+age/52
+      for r:p[1]
+        var x=r[0] var y=r[1] var dir=r[2]
+        var span=min(left,r[3])
+        var dx=dir==0 ? 1 : (dir==2 ? -1 : 0)
+        var dy=dir==1 ? 1 : (dir==3 ? -1 : 0)
+        var u=x+span*dx var v=y+span*dy
+        # The three stripes meet directly. A single cut pixel softens
+        # the outside corner, with no fittings or separate joint sprites.
+        if dx!=0
+          line(x,y-1,u,y-1,ink[0])
+          line(x,y,u,y,ink[1])
+          line(x,y+1,u,y+1,ink[2])
+        else
+          line(x-1,y,u-1,v,ink[0])
+          line(x,y,u,v,ink[1])
+          line(x+1,y,u+1,v,ink[2])
+        end
+        left-=span
+        if left<=0 break end
+      end
+    end
+  end
+end
+return Pipes()

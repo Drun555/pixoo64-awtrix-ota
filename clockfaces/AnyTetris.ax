@@ -1,0 +1,391 @@
+# @name AnyTetris
+# @display 64x64
+# @author Drun555
+# @version 2.0.0
+# @desc PAPG / Right to move, hold for left. Select rotates, double tap drops.
+# @config autoplay bool "Autoplay" default=false
+# @config speed slider "Game speed" min=50 max=200 default=100 unit=%
+# @config ghost bool "Landing guide" default=true
+
+import math
+import string
+
+class AnyTetris
+  var w,h,colors,shapes,bag,grid,rows,id,x,y,r,over,held,tap
+  var autoPlay,goalX,goalR,profile,turns,top,fill,ceiling
+  var speed,ghost,carry,clock,last,due,land,fromX,fromY,moved,travel
+  var flashes,flashAt,sky,letters
+
+  def init()
+    self.autoPlay=store.get("autoplay",false)
+    self.ghost=store.get("ghost",true)
+    self.speed=clamp(int(num(store.get("speed",100),100)),50,200)
+    self.w=16 self.h=16
+    self.carry=0 self.clock=0 self.last=now_ms()
+    # Face, lit edge, shadow, landing guide.
+    self.colors=[
+      [0x00d9f7,0xb5ffff,0x087793,0x11758c],
+      [0x386eff,0x9acaff,0x172baf,0x314baf],
+      [0xff8327,0xffde87,0xb23b12,0x884527],
+      [0xffd82c,0xffffaf,0xbc7711,0x8c7520],
+      [0x16e692,0xa5ffcc,0x047a5d,0x138058],
+      [0xb456ff,0xf1baff,0x6620be,0x653c91],
+      [0xff3063,0xffb0b4,0xa8154e,0x8a2547]]
+    self.sky=[]
+    for i:0..15
+      self.sky.push(rgb(5+i/3,9+i/3,23+i))
+    end
+    self.letters={"0":31599,"1":11415,"2":29671,"3":29647,"4":23497,"5":31183,
+                  "6":31215,"7":29257,"8":31727,"9":31695,
+                  "R":27565,"O":31599,"W":23549,"S":31183}
+    self.shapes=[]
+    for base:[[-1,0,0,0,1,0,2,0],[-1,-1,-1,0,0,0,1,0],[1,-1,-1,0,0,0,1,0],
+              [0,-1,1,-1,0,0,1,0],[0,-1,1,-1,-1,0,0,0],[0,-1,-1,0,0,0,1,0],
+              [-1,-1,0,-1,0,0,1,0]]
+      var turns=[base]
+      for j:1..3
+        var a=[]
+        for i:0..3 a.push(-base[2*i+1]) a.push(base[2*i]) end
+        turns.push(a) base=a
+      end
+      self.shapes.push(turns)
+    end
+    self.turns=[2,4,4,1,2,4,2]
+    self.profile=[]
+    for id:0..6
+      var dirs=[]
+      for r:0..self.turns[id]-1
+        var piece=self.shapes[id][r]
+        var left=2 var right=-2
+        var lo=[3,3,3,3,3] var hi=[-3,-3,-3,-3,-3] var widths=[0,0,0,0,0]
+        for j:0..3
+          var u=piece[j*2] var v=piece[j*2+1]
+          left=min(left,u) right=max(right,u)
+          lo[u+2]=min(lo[u+2],v) hi[u+2]=max(hi[u+2],v)
+          widths[v+2]+=1
+        end
+        dirs.push([left,right,lo,hi,widths])
+      end
+      self.profile.push(dirs)
+    end
+    self.reset(self.clock)
+  end
+  def pick()
+    if size(self.bag)==0 self.bag=[0,1,2,3,4,5,6] end
+    var i=math.rand()%size(self.bag)
+    var id=self.bag[i] self.bag.remove(i) return id
+  end
+  def row()
+    var a=[] for i:1..self.w a.push(-1) end return a
+  end
+
+  def reset(at)
+    self.grid=[] self.rows=0 self.bag=[] self.fill=[] self.top=[]
+    self.flashes=[] self.held=false
+    for j:1..self.h self.grid.push(self.row()) self.fill.push(0) end
+    for i:1..self.w self.top.push(self.h) end
+    self.ceiling=self.h
+    self.spawn(at)
+  end
+
+  def spawn(at)
+    self.id=self.pick()
+    self.x=self.w/2-1 self.y=1 self.r=0 self.tap=-1000
+    self.travel=0 self.moved=at
+    self.over=!self.fits(self.x,1,0)
+    if self.over self.due=at+2000 return end
+    self.locate()
+    if self.autoPlay self.plan() end
+    self.due=at+(self.autoPlay ? 105 : 583)
+  end
+
+  def fits(x,y,r)
+    var a=self.shapes[self.id][r]
+    for i:0..3
+      var u=x+a[2*i] var v=y+a[2*i+1]
+      if u<0 || u>=self.w || v>=self.h || (v>=0 && self.grid[v][u]>=0) return false end
+    end
+    return true
+  end
+
+  def locate()
+    var y=self.y
+    while self.fits(self.x,y+1,self.r) y+=1 end
+    self.land=y
+  end
+
+  # A straight drop reaches the first occupied square under each column
+  # of the piece. Only its footprint changes the skyline and creates holes.
+  def plan()
+    var top=self.top var fill=self.fill var h=self.h var w=self.w
+    var best=1000000
+    self.goalR=0 self.goalX=self.x
+    for r:0..self.turns[self.id]-1
+      var profile=self.profile[self.id][r]
+      var l=profile[0] var b=profile[1]
+      var lo=profile[2] var hi=profile[3] var widths=profile[4]
+      # Rotate at spawn, then slide. Discard paths blocked by a tall stack.
+      if self.ceiling<=3 && !self.fits(self.x,self.y,r) break end
+      var first=-l var last=w-1-b
+      if self.ceiling<=3
+        first=self.x last=self.x
+        while self.fits(first-1,self.y,r) first-=1 end
+        while self.fits(last+1,self.y,r) last+=1 end
+      end
+      for x:first..last
+        var y=h
+        var j=l
+        while j<=b
+          var floor=top[x+j]-hi[j+2]-1
+          if floor<y y=floor end
+          j+=1
+        end
+        if y<self.y continue end
+        var cleared=0
+        j=0
+        while j<5
+          if widths[j] && fill[y+j-2]+widths[j]==w cleared+=1 end
+          j+=1
+        end
+        var holes=0 var rough=0 var added=0 var high=self.ceiling
+        j=l
+        while j<=b
+          var c=x+j
+          var ceiling=y+lo[j+2]
+          if ceiling<high high=ceiling end
+          added+=top[c]-ceiling
+          holes+=top[c]-y-hi[j+2]-1
+          if c>0
+            var left=j==l ? top[c-1] : y+lo[j+1]
+            rough+=math.abs(ceiling-left)-math.abs(top[c]-top[c-1])
+          end
+          j+=1
+        end
+        var right=x+b
+        if right+1<w
+          rough+=math.abs(y+lo[b+2]-top[right+1])-math.abs(top[right]-top[right+1])
+        end
+        var peak=h-high-cleared
+        var score=180*holes+13*added+25*rough+4*peak*peak-200*cleared
+        if score<best || (score==best && math.abs(x-self.x)<math.abs(self.goalX-self.x))
+          best=score self.goalX=x self.goalR=r
+        end
+      end
+    end
+  end
+
+  def motion(at,interval)
+    self.fromX=self.x self.fromY=self.y self.moved=at self.travel=interval
+  end
+  def turn()
+    if self.id==3 return false end
+    var r=(self.r+1)%4
+    for d:[0,-1,1,-2,2]
+      if self.fits(self.x+d,self.y,r)
+        self.x+=d self.r=r self.travel=0 self.locate()
+        return true
+      end
+    end
+    return false
+  end
+  def move(d,at,span)
+    if !self.fits(self.x+d,self.y,self.r) return false end
+    self.motion(at,span) self.x+=d self.locate()
+    return true
+  end
+  def lock(at)
+    var a=self.shapes[self.id][self.r]
+    for i:0..3
+      if self.y+a[i*2+1]<0 self.over=true self.due=at+2000 return end
+    end
+    for i:0..3
+      var u=self.x+a[i*2] var v=self.y+a[i*2+1]
+      self.grid[v][u]=self.id self.fill[v]+=1
+      self.top[u]=min(self.top[u],v) self.ceiling=min(self.ceiling,v)
+      if self.fill[v]==self.w self.flashes.push(v) end
+    end
+    self.travel=0
+    if size(self.flashes)>0
+      self.flashAt=at self.due=at+285
+    else
+      self.spawn(at)
+    end
+  end
+  def compact(at)
+    var dest=self.h-1
+    for i:0..self.w-1 self.top[i]=self.h end
+    self.ceiling=self.h
+    var j=dest
+    while j>=0
+      if self.fill[j]<self.w
+        var row=self.grid[j]
+        self.grid[dest]=row self.fill[dest]=self.fill[j]
+        if self.fill[j]>0
+          self.ceiling=dest
+          for i:0..self.w-1
+            if row[i]>=0 self.top[i]=dest end
+          end
+        end
+        dest-=1
+      end
+      j-=1
+    end
+    while dest>=0
+      self.grid[dest]=self.row() self.fill[dest]=0 dest-=1
+    end
+    self.rows+=size(self.flashes)
+    self.flashes=[]
+    self.spawn(at)
+  end
+
+  # Only visible time counts. Deadlines advance from the previous deadline
+  # so a slow frame does not permanently slow down every following step.
+  def on_show()
+    self.last=now_ms() self.tap=-1000 self.held=false
+  end
+  def on_hide()
+    self.last=-1 self.tap=-1000 self.held=false
+  end
+  def update()
+    var t=now_ms()
+    if self.last>=0 && t>=self.last
+      var elapsed=min(250,t-self.last)*self.speed+self.carry
+      self.clock+=elapsed/100 self.carry=elapsed%100
+    end
+    self.last=t
+    if self.over
+      if self.clock>=self.due self.reset(self.due) end
+      return
+    end
+    if size(self.flashes)>0
+      if self.clock>=self.due self.compact(self.due) end
+      return
+    end
+    if self.tap>=0 && t-self.tap>=265
+      self.tap=-1000 self.turn()
+    end
+    var steps=0
+    while self.clock>=self.due && steps<6
+      steps+=1
+      var at=self.due
+      if self.autoPlay && self.r!=self.goalR
+        if !self.turn() self.goalR=self.r self.goalX=self.x end
+        self.due+=95
+      elif self.autoPlay && self.x!=self.goalX
+        if !self.move(self.x<self.goalX ? 1 : -1,at,86) self.goalX=self.x end
+        self.due+=86
+      elif self.y<self.land
+        self.motion(at,self.autoPlay ? 62 : 110)
+        self.y+=1
+        self.due+=self.autoPlay ? (self.y==self.land ? 135 : 62) : 583
+      else
+        if self.tap>=0 return end
+        self.lock(at)
+        return
+      end
+    end
+  end
+  def on_button_event(b,e)
+    if self.autoPlay return false end
+    if self.over || size(self.flashes)>0 return true end
+    var t=now_ms()
+    if e=="press"
+      self.held=false
+    elif e=="long" || e=="repeat"
+      self.held=true
+      if b!="select" self.move(-1,self.clock,70) end
+    elif e=="release" && !self.held
+      if b=="select"
+        if self.tap>=0 && t-self.tap<265
+          self.y=self.land self.tap=-1000 self.lock(self.clock)
+        else
+          if self.tap>=0 self.turn() end
+          self.tap=t
+        end
+      else
+        self.move(b=="right" ? 1 : -1,self.clock,70)
+      end
+    end
+    return true
+  end
+
+  def label(x,y,s,c)
+    for i:0..size(s)-1
+      var mask=self.letters[s[i]]
+      for j:0..14
+        if mask & (16384>>j) pixel(x+j%3,y+j/3,c) end
+      end
+      x+=4
+    end
+  end
+  def tile(x,y,p)
+    rect_fill(x,y,4,4,p[2])
+    rect_fill(x,y,3,3,p[0])
+    line(x,y,x+2,y,p[1])
+    pixel(x,y+1,p[1])
+    pixel(x+3,y+3,0x100e30)
+  end
+
+  def draw()
+    self.update()
+    var w=self.w var h=self.h
+    for j:0..h-1
+      var y=j*4
+      rect_fill(0,y,64,4,self.sky[j])
+      var row=self.grid[j]
+      if self.fill[j]==w && size(self.flashes)>0
+        var distance=min(w*2,(self.clock-self.flashAt)*w*2/240)
+        var mid=w*2
+        rect_fill(0,y,w*4,4,0x066180)
+        line(0,y+1,mid*2-1,y+1,0x9cfdff)
+        if distance>0 rect_fill(mid-distance,y,2*distance,4,0x080b22) end
+        if distance<w*2
+          line(mid-distance-1,y,mid-distance-1,y+3,0xffffff)
+          line(mid+distance,y,mid+distance,y+3,0xffffff)
+        end
+      else
+        for i:0..w-1
+          var id=row[i]
+          var x=i*4
+          if id>=0
+            self.tile(x,y,self.colors[id])
+          else
+            pixel(x+1,y+1,0x1b2650)
+          end
+        end
+      end
+    end
+    if self.over
+      var cy=h*2
+      rect_fill(0,cy-7,w*4,15,0x160b28)
+      line(0,cy-7,w*4-1,cy-7,0xff3d73)
+      line(0,cy+7,w*4-1,cy+7,0xff3d73)
+      self.label(w*2-15,cy-2,"ROWS",0xf4678b)
+      self.label(w*2+4,cy-2,string.format("%03d",self.rows%1000),0xffffff)
+      return
+    end
+    if size(self.flashes)>0 return end
+    var a=self.shapes[self.id][self.r]
+    var p=self.colors[self.id]
+    var x=self.x*4 var y=self.y*4
+    var age=self.clock-self.moved
+    if self.travel>0 && age<self.travel
+      var left=4-(age*4+self.travel/2)/self.travel
+      x+=(self.fromX-self.x)*left
+      y+=(self.fromY-self.y)*left
+    end
+    if self.ghost && self.land>self.y
+      for i:0..3
+        var gx=4*(self.x+a[i*2])
+        var gy=4*(self.land+a[i*2+1])
+        if gy>=0 rect(gx,gy,3,3,p[3]) end
+      end
+    end
+    for i:0..3
+      var py=y+a[2*i+1]*4
+      if py>=0 self.tile(x+a[2*i]*4,py,p) end
+    end
+  end
+end
+
+return AnyTetris()

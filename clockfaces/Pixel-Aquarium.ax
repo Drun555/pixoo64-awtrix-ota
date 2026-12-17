@@ -1,0 +1,1238 @@
+# @display 64x64
+# @name Pixel Aquarium
+# @desc One ocean seen through four windows. SELECT swims to the next biome - reef, kelp, dark, wreck - each with its own residents. Double-press to feed. The small fish wander between biomes, fry grow up, and the tank keeps living while you are not watching.
+# @author Galadril
+# @version 2.1.1
+# @config fish slider "Starting fish" default=8 min=3 max=12 group=Ocean help="How many the ocean is stocked with. Breeding grows it from there, up to four or five a biome"
+# @config roam bool "Small fish roam" default=true group=Ocean help="Silversides and tiddlers cross between biomes. Everything else always stays home"
+# @config breed bool "Breeding" default=true group=Ocean help="Fed fish lay eggs, and a settled biome slowly breeds on its own. Fry take about ten minutes to grow up"
+# @config night bool "Dim with the clock" default=true group=Look help="Dusk and dawn fade in over three hours rather than switching at an hour"
+# @config sound bool "Sound" default=false group=Look help="A short cue when food goes in and when an egg hatches"
+
+import math
+import string
+
+# Pixoo 64 adaptation of Pixel Aquarium 2.1 by Galadril.
+# Keep the original aq_ver=2 world and logical depth units for simulation.
+class App
+  # --- the ocean -----------------------------------------------------------
+  var fb, fs, fx, fy, fty, fdir, fnext, fturn, fhold, fage, fhungry, fgo
+  var n_fish, here, fed_total
+  # --- species table -------------------------------------------------------
+  var SP_ROWS, SP_BODY, SP_TAIL, SP_HOME, SP_SPD, SP_LO, SP_HI, SP_W, SP_H, SP_ROAM
+  var BI_SHAPE, SHADOWS, visShape
+  var FRY, JUV, ALPHA
+  # --- biomes --------------------------------------------------------------
+  var BI_NAME, BI_WATER, BI_NIGHT, BI_BED, BI_PLANT, BI_CAP
+  var pal, water, shafts, cached_b, cached_d, ink
+  # --- scenery -------------------------------------------------------------
+  var bx, by, bph, bpop, kx, ky, kl
+  var foodX, foodY, feeding, feed_pull
+  var crabX, crabDir, crabPause, chestT
+  var jx, jy, jph, MOT, bloomT, bloomX, bloomY
+  var visX, visY, visDir, visOn
+  # --- housekeeping --------------------------------------------------------
+  var last, tk, tp, dk, tick, dirty, pend_n, pend_at, label_at, shown, saved_at
+  var cfg_fish, cfg_roam, cfg_breed, cfg_night, cfg_snd
+
+  def init()
+    self.cfg_fish = int(num(store.get("fish", 8), 8))
+    self.cfg_roam = store.get("roam", true)
+    self.cfg_breed = store.get("breed", true)
+    self.cfg_night = store.get("night", true)
+    self.cfg_snd = store.get("sound", false)
+
+    # Sprites are written facing right; spr() mirrors them. The characters are
+    # '.' nothing, 'b' body, 't' tail, 'e' eye, 'w' highlight, 'f' fin.
+    #
+    # Each biome has its own residents, so panning to the kelp forest shows
+    # fish you cannot see on the reef.
+    self.SP_ROWS = [
+      ["t.bw.", "tbbwe", "t.bw."],                              # 0 clownfish
+      ["t.bbb.", "tbbbeb", "t.www."],                           # 1 blue tang
+      ["..f..", "tbwb.", "tbbeb", "tbwb.", "..f.."],            # 2 angelfish
+      ["tbbbbe"],                                               # 3 pipefish
+      ["t.bb.", "tbbbe", "t.bb."],                              # 4 silverside
+      ["t.bbb.", "tbbbbe", "tbbbbb", "t.bbb."],                 # 5 grouper
+      ["tbbbbbbe"],                                             # 6 eel
+      ["..f..", "t.bb.", "tbbbe", "t.bb."],                      # 7 anglerfish
+      ["tbwe"],                                                 # 8 lanternfish
+      ["tbe"],                                                  # 9 tiddler
+      ["..be", ".bb.", ".b..", ".bb.", "tb.."],                 # 10 seahorse
+      [".bbb.", "bbwbe", "bbbbb", ".bbb."],                     # 11 pufferfish
+      ["..bbb..", "bbbbbbe", "...t..."],                        # 12 ray
+      [".bbe", "bbbb", "t.t."],                                 # 13 squid
+      [".be", "tb."],                                           # 14 shrimp
+      [".bbb.", "tbbwe", "tbbbb", ".bb.."]                      # 15 triggerfish
+    ]
+    self.SP_BODY = [0xFF7A18, 0x3091FF, 0xFFD060, 0x99F834, 0xC8D8E8,
+      0xF79064, 0x82B05A, 0xBE7ADF, 0x8A9AB8, 0xB0E0FF,
+      0xE0A030, 0xD8C070, 0x9A8E78, 0xC06080, 0xE06040, 0x50A090]
+    self.SP_TAIL = [0xFFB000, 0xFFDA23, 0xC08020, 0x2E6A34, 0x8A9AAA,
+      0x7A6840, 0x5A7A40, 0x50385C, 0x5A6880, 0x6090D0,
+      0xA87020, 0xA89050, 0x6E6454, 0x904060, 0xB04020, 0x307068]
+    #                clown kelp... each species' home biome
+    self.SP_HOME = [0, 0, 0, 1, 1, 3, 3, 2, 2, 0, 1, 0, 3, 2, 0, 1]
+    # Only the small generalists travel, and the bar for that is colour as
+    # much as size. Letting everything roam put a grouper over the coral;
+    # allowing the blue tang then put a bright reef fish in the kelp, which
+    # looks just as wrong - anything strongly identified with one biome has
+    # to stay in it. What is left is the silversides and the tiddlers, pale
+    # little shoalers that look at home anywhere.
+    self.SP_ROAM = [0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]
+    self.SP_SPD = [0.16, 0.12, 0.07, 0.20, 0.26, 0.05, 0.13, 0.04, 0.22, 0.30,
+      0.03, 0.08, 0.06, 0.10, 0.09, 0.14]
+    self.SP_LO = [2, 2, 2, 3, 2, 8, 9, 6, 4, 2,       # shallowest row
+      3, 2, 10, 4, 11, 2]
+    self.SP_HI = [11, 11, 10, 12, 10, 12, 12, 12, 12, 11,
+      10, 10, 12, 11, 12, 10]
+    self.SP_W = [5, 6, 5, 6, 5, 6, 8, 5, 4, 3, 4, 5, 7, 4, 3, 5]
+    self.SP_H = [3, 3, 5, 1, 3, 4, 1, 4, 1, 1, 5, 4, 3, 3, 2, 4]
+    # Base 36, so the save format does not run out of room at ten species.
+    self.ALPHA = "0123456789abcdefghijklmnopqrstuvwxyz"
+    self.FRY = ["tbe"]
+    self.JUV = ["tbbe"]
+
+    # The ring. Exiting right of a biome arrives in the next one along;
+    # exiting left arrives in the previous. Four means every biome has two
+    # distinct neighbours, which three would not.
+    self.BI_NAME = ["REEF", "KELP", "DARK", "WRECK"]
+    # Surface colour and bed colour; every row between is interpolated. Four
+    # fixed bands was what the old single tank used, and with these palettes
+    # the steps read as hard stripes across the panel.
+    self.BI_WATER = [
+      [0x039DBD, 0x060E43],
+      [0x0B9A88, 0x011932],
+      [0x342677, 0x08051D],
+      [0x2F78AF, 0x091035]
+    ]
+    self.BI_NIGHT = [
+      [0x084587, 0x050528],
+      [0x025A58, 0x030C21],
+      [0x29185C, 0x050314],
+      [0x173F74, 0x04081D]
+    ]
+    self.BI_BED = [0xE69954, 0x6D9D60, 0x392463, 0x907285]
+    self.BI_PLANT = [0x00CE90, 0x7CE644, 0x7155DA, 0x09AC96]
+    self.BI_CAP = [5, 4, 3, 4]
+    # Something large passing in the haze, far enough back to read as a
+    # silhouette rather than a fish. The old single tank had a shark and it
+    # was the best thing in it; every biome gets its own now.
+    self.SHADOWS = [
+      # 0 shark
+      ["....b.......", "..bbbbbbbb.t", "bbbbbbbbbbbt", "....bbb....."],
+      # 1 ray, seen from below
+      ["..bbbbb..", "bbbbbbbbb", "...bbb...", "....b...."],
+      # 2 whale
+      ["...bbbbbbb...", "..bbbbbbbbbb.", "bbbbbbbbbbbbb", "..bbbbbbbb..."],
+      # 3 turtle
+      [".bbbb.", "bbbbbb", "bbbbbb", "b.bb.b"],
+      # 4 megalodon. This was a shoal drawn as a checkerboard of lit and
+      # unlit pixels, and at this size a checkerboard does not read as many
+      # small fish - it reads as the letters xxxx. A silhouette needs a
+      # continuous outline.
+      ["t......bb........",
+        "tt...bbbbbbbb....",
+        "ttbbbbbbbbbbbbbb.",
+        "tt...bbbbbbbbb...",
+        "t......bb........"]
+    ]
+    # Which of them each biome may show. One fixed silhouette per biome is
+    # the same picture every time; drawing from a set means the thing in the
+    # haze is worth looking up for.
+    self.BI_SHAPE = [[0, 1, 3], [1, 3, 4], [2, 0, 4], [0, 1, 4]]
+
+    self.bx = [9.0, 21.0, 33.0, 44.0, 15.0, 38.0, 5.0, 27.0]
+    self.by = [11.0, 8.0, 13.0, 6.0, 3.0, 10.0, 4.0, 12.0]
+    self.bph = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 0.5, 1.5]
+    self.bpop = [0, 0, 0, 0, 0, 0, 0, 0]
+    self.kx = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    self.ky = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    self.kl = [0, 0, 0, 0, 0, 0, 0, 0]
+    self.jx = [11.0, 50.0, 31.0]
+    self.jy = [4.0, 7.0, 3.0]
+    self.jph = [0.0, 2.0, 4.0]
+
+    # Drifting particles for the background layer. Built once - allocating
+    # in draw() at forty frames a second is what fragments the heap.
+    # [x, y, speed, unused phase]
+    self.bloomT = 0
+    self.bloomX = 20
+    self.bloomY = 6
+    self.MOT = []
+    var mi = 0
+    while mi < 14
+      self.MOT.push([(mi * 11) % 64, (mi * 17) % 49, 2 + (mi % 4), 0])
+      mi += 1
+    end
+
+    self.foodX = 26.0
+    self.foodY = 0.0
+    self.feeding = false
+    self.feed_pull = 0
+    self.crabX = 10.0
+    self.crabDir = 1
+    self.crabPause = 0
+    self.chestT = 0
+    self.visX = 0.0
+    self.visY = 3
+    self.visDir = 1
+    self.visOn = false
+    self.visShape = 0
+
+    self.last = 0
+    self.tk = 0
+    self.tp = 0.0
+    self.dk = 0
+    self.tick = 0
+    self.dirty = false
+    self.pend_n = 0
+    self.pend_at = 0
+    self.label_at = 0
+    self.shown = false
+    self.saved_at = 0
+    self.pal = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+    self.cached_b = -1
+    self.cached_d = -1
+    self._load()
+  end
+
+  def duration()
+    return 18000
+  end
+
+  # ---- the saved ocean ----------------------------------------------------
+  #
+  # Three characters a fish - biome, species, stage - so a dozen fish is
+  # thirty-six bytes. store.set() keys are not touched when a @config line is
+  # edited, which is what keeps a tank through a settings change.
+
+  def _load()
+    self.here = int(num(store.get("aq_biome", 0), 0))
+    if self.here < 0 || self.here > 3
+      self.here = 0
+    end
+    self.fed_total = int(num(store.get("aq_fed", 0), 0))
+
+    self.fb = []
+    self.fs = []
+    self.fage = []
+    # A tank saved by an earlier build keeps its fish for ever, because the
+    # loader only tops up the shortfall. Bumping this restocks once.
+    var saved = ""
+    if int(num(store.get("aq_ver", 0), 0)) == 2
+      saved = str(store.get("aq_world", ""))
+    end
+    var i = 0
+    while i + 2 < size(saved) && size(self.fb) < 16
+      var b = self._d(saved[i])
+      var s = self._d(saved[i + 1])
+      var st = self._d(saved[i + 2])
+      if b >= 0 && b <= 3 && s >= 0 && s < size(self.SP_HOME) && st >= 0 && st <= 2
+        self.fb.push(b)
+        self.fs.push(s)
+        # Back to the bottom of the stage it was in, which is the cost of
+        # storing a stage rather than a padded age.
+        self.fage.push(st == 0 ? 0 : (st == 1 ? 120 : 280))
+      end
+      i += 3
+    end
+
+    # A fresh install, or the fish count was turned up: stock the shortfall
+    # with species that belong somewhere, round robin, so no biome starts bare.
+    # Not round robin. Four biomes into eight fish is two apiece, and two
+    # fish in the reef - the one the app opens on - reads as an empty tank.
+    # This order front-loads the reef and still fills every biome by the
+    # eighth fish.
+    var order = [0, 1, 3, 0, 2, 1, 0, 3, 1, 0, 2, 3]
+    var slot = 0
+    while size(self.fb) < self.cfg_fish && slot < size(order)
+      var b = order[slot]
+      var n = self._count(b)
+      self.fb.push(b)
+      self.fs.push(self._nth(b, n))
+      self.fage.push(280)
+      slot += 1
+    end
+
+    self.fx = []
+    self.fy = []
+    self.fty = []
+    self.fdir = []
+    self.fnext = []
+    self.fturn = []
+    self.fhold = []
+    self.fhungry = []
+    self.fgo = []
+    for k : 0 .. size(self.fb) - 1
+      self.fx.push(3.0 + (k * 7) % 48)
+      var lo = self.SP_LO[self.fs[k]]
+      var hi = self.SP_HI[self.fs[k]]
+      self.fy.push(lo + (k * 11 + 1) % (hi - lo + 1) + 0.0)
+      self.fty.push(self.fy[k])
+      var d = (math.rand() % 2) == 0 ? 1 : -1
+      self.fdir.push(d)
+      self.fnext.push(d)
+      self.fturn.push(0)
+      self.fhold.push(0)
+      self.fhungry.push(false)
+      self.fgo.push(0)
+    end
+  end
+
+  # A single decimal digit, read by position in a lookup string. string.byte()
+  # and string.char() would be tidier and nothing else in this repo calls
+  # either, so they are unproven on the firmware; string.find() is what the
+  # other parsers here already use.
+  def _d(ch)
+    return string.find(self.ALPHA, ch)
+  end
+
+  def _save()
+    var out = ""
+    for k : 0 .. size(self.fb) - 1
+      # The stage, not the age: a fry part way through growing restarts that
+      # stage on a reboot, which costs a couple of minutes and saves having
+      # to pad a three-digit number into the string.
+      out += self.ALPHA[self.fb[k]] + self.ALPHA[self.fs[k]]
+      out += self.ALPHA[self.stage(self.fage[k])]
+    end
+    store.set("aq_world", out)
+    store.set("aq_biome", self.here)
+    store.set("aq_fed", self.fed_total)
+    store.set("aq_ver", 2)
+    self.dirty = false
+    self.saved_at = self.tick
+  end
+
+  def on_show()
+    self.shown = true
+  end
+
+  # Flash, not RAM. on_hide() fires every time the carousel moves on, so an
+  # unconditional write here would be a flash write every twenty seconds; a
+  # minute between saves is plenty when loop() also saves on its own.
+  def on_hide()
+    self.shown = false
+    if self.dirty && self.tick - self.saved_at > 60
+      self._save()
+    end
+  end
+
+  # The n-th resident of a biome, wrapping. Stocking used to roll a die per
+  # fish, which put two or three of the same species in the reef in about
+  # half of all fresh tanks - and a tank of three identical fish is the one
+  # thing a sixteen-species table was meant to prevent.
+  def _nth(b, n)
+    var pool = self._pool(b)
+    return pool[n % size(pool)]
+  end
+
+  def _pool(b)
+    var pool = []
+    for s : 0 .. size(self.SP_HOME) - 1
+      if self.SP_HOME[s] == b
+        pool.push(s)
+      end
+    end
+    if size(pool) == 0
+      pool.push(9)
+    end
+    return pool
+  end
+
+  # A species that belongs in this biome, used for newborns, where a repeat
+  # is a family rather than a mistake.
+  def _pick(b)
+    var pool = self._pool(b)
+    return pool[math.rand() % size(pool)]
+  end
+
+  def clamp(v, lo, hi)
+    if v < lo
+      return lo
+    end
+    if v > hi
+      return hi
+    end
+    return v
+  end
+
+  # ---- light --------------------------------------------------------------
+  #
+  # 0 is full day, 1000 full night, and dawn and dusk take three hours to
+  # cross. The old build switched palettes outright at 22:00 and 07:00, which
+  # is the one thing Weather does better than anything else here - an
+  # interpolated sky means dusk actually happens.
+
+  def _dark()
+    if !self.cfg_night
+      return 0
+    end
+    var h = hour()
+    if h < 0
+      return 0
+    end
+    var t = h * 60 + minute()
+    if t < 300
+      return 1000
+    end
+    if t < 480
+      return 1000 - (t - 300) * 1000 / 180
+    end
+    if t < 1140
+      return 0
+    end
+    if t < 1320
+      return (t - 1140) * 1000 / 180
+    end
+    return 1000
+  end
+
+  def mix(c1, c2, t)
+    if t <= 0
+      return c1
+    end
+    if t >= 1000
+      return c2
+    end
+    var r = ((c1 >> 16) & 0xFF) + (((c2 >> 16) & 0xFF) - ((c1 >> 16) & 0xFF)) * t / 1000
+    var g = ((c1 >> 8) & 0xFF) + (((c2 >> 8) & 0xFF) - ((c1 >> 8) & 0xFF)) * t / 1000
+    var b = (c1 & 0xFF) + ((c2 & 0xFF) - (c1 & 0xFF)) * t / 1000
+    return (r << 16) | (g << 8) | b
+  end
+
+  # Brighten without draining the colour. mix(c, 0xFFFFFF, t) walks towards
+  # white, so the surface row came out a near-neutral grey on every biome -
+  # (86, 99, 106) over the trench's (0, 20, 30) water - rather than a
+  # brighter version of that biome's own water. Scaling the channels keeps
+  # the hue.
+  def lift(c, pct)
+    var r = ((c >> 16) & 0xFF) * pct / 100
+    var g = ((c >> 8) & 0xFF) * pct / 100
+    var b = (c & 0xFF) * pct / 100
+    if r > 255
+      r = 255
+    end
+    if g > 255
+      g = 255
+    end
+    if b > 255
+      b = 255
+    end
+    return (r << 16) | (g << 8) | b
+  end
+
+  def dim(c, t)
+    return self.mix(c, 0x000000, t * 48 / 100)
+  end
+
+  # Rebuild the water gradient only when daylight or biome changes.
+  def _palette()
+    var b = self.here
+    if b == self.cached_b && self.dk == self.cached_d return end
+    self.cached_b = b
+    self.cached_d = self.dk
+    self.pal[0] = self.mix(self.BI_WATER[b][0], self.BI_NIGHT[b][0], self.dk)
+    self.pal[1] = self.mix(self.BI_WATER[b][1], self.BI_NIGHT[b][1], self.dk)
+    self.pal[4] = self.dim(self.BI_BED[b], self.dk)
+    self.pal[5] = self.dim(self.BI_PLANT[b], self.dk)
+    self.pal[6] = self.dim(0x3C427A, self.dk)
+    self.pal[7] = self.dim(0xFF4169, self.dk)
+    self.pal[8] = self.mix(self.pal[0], self.dim(0x9EFFFF, self.dk), 440)
+    self.pal[9] = self.dim(0xA6FFFF, self.dk)
+    self.pal[10] = self.dim(0xFFBB00, self.dk)
+    self.pal[11] = self.dim(0x8B4513, self.dk)
+    self.pal[12] = self.dim(0xFFFFFF, self.dk)
+    self.pal[13] = self.dim(0xFFF9B2, self.dk)
+    self.water = []
+    self.shafts = []
+    self.ink = self.lift(self.pal[1], 48)
+    for i: 0..56
+      var c = self.mix(self.pal[0], self.pal[1], 1000 - (56-i)*(56-i)*1000/3136)
+      self.water.push(c)
+      self.shafts.push(self.mix(c, self.pal[8], (56-i)*5))
+    end
+  end
+
+  # ---- buttons ------------------------------------------------------------
+  #
+  def _pan(d, t)
+    # A fish that had decided to leave is only carried across the glass by
+    # step(), which runs for the visible biome alone. Pan away mid-departure
+    # and it sat off screen with its mind made up - then transferred the
+    # instant you came back, which looks exactly like a fish teleporting.
+    # Panning cancels any departure in flight and puts them back in frame.
+    for k : 0 .. size(self.fb) - 1
+      if self.fgo[k] != 0
+        self.fgo[k] = 0
+        self.fx[k] = self.clamp(self.fx[k], 1.0, width() - 17.0)
+      end
+    end
+    self.here = (self.here + d + 4) % 4
+    self.label_at = t
+    self.feeding = false
+    self._calm()
+    self.dirty = true
+  end
+
+  def on_button(name)
+    if name != "select"
+      return false        # left and right are the carousel's, always
+    end
+    self.pend_n += 1
+    self.pend_at = now_ms()
+    return true
+  end
+
+  # A press is not acted on at once. One press inside the window pans, two
+  # feed - so the whole app needs a single button and never touches the two
+  # the carousel needs.
+  #
+  # Resolved from draw() so it feels immediate, and from loop() as well: a
+  # press made just as the carousel moved on would otherwise hang until the
+  # app came round again, because draw() stops when it is off screen.
+  def _resolve(t)
+    if self.pend_n == 0 || t - self.pend_at < 450
+      return
+    end
+    var n = self.pend_n
+    self.pend_n = 0
+    if n == 1
+      self._pan(1, t)
+      return
+    end
+    self._feed()
+  end
+
+  def _feed()
+    self.foodX = 8.0 + (math.rand() % 48)
+    self.foodY = 0.0
+    self.feeding = true
+    self.feed_pull = 40
+    self.fed_total += 1
+    self.dirty = true
+    for k : 0 .. size(self.fb) - 1
+      if self.fb[k] == self.here
+        self.fhungry[k] = (math.rand() % 5) != 0
+      end
+    end
+    self._cue("d=16,o=6,b=200:c,e,g")
+  end
+
+  def _cue(tune)
+    # Hatching happens in step(), which only runs while visible - but loop()
+    # runs hidden and may grow later, so this is gated rather than assumed.
+    if !self.cfg_snd || !self.shown
+      return
+    end
+    try
+      if sound.can()
+        sound.play({'rtttl': tune})
+      end
+    except ..
+    end
+  end
+
+  def _calm()
+    for k : 0 .. size(self.fb) - 1
+      self.fhungry[k] = false
+    end
+  end
+
+  def face(i, d)
+    if self.fdir[i] != d && self.fturn[i] == 0
+      self.fturn[i] = 4
+      self.fnext[i] = d
+    end
+  end
+
+  def crumbs()
+    for k : 0 .. 7
+      self.kx[k] = self.foodX + (math.rand() % 5) - 2
+      self.ky[k] = self.foodY
+      self.kl[k] = 40 + math.rand() % 30
+    end
+  end
+
+  # ---- the world, once a second, on screen or not -------------------------
+
+  def loop()
+    self.tick += 1
+    self._resolve(now_ms())
+    if self.feed_pull > 0
+      self.feed_pull -= 1
+    end
+
+    for k : 0 .. size(self.fb) - 1
+      if self.fage[k] < 280
+        self.fage[k] += 1
+        if self.fage[k] == 120 || self.fage[k] == 280
+          self.dirty = true
+        end
+      end
+    end
+
+    # Fish away from home drift back; fish at home wander rarely. Food in a
+    # neighbouring biome is the one thing that reliably pulls them across.
+    if self.cfg_roam
+      for k : 0 .. size(self.fb) - 1
+        if self.fb[k] == self.here || self.SP_ROAM[self.fs[k]] == 0
+          continue                       # the visible biome migrates by swimming
+        end
+        var home = self.SP_HOME[self.fs[k]]
+        var want = -1
+        if self.feed_pull > 0 && self._near(self.fb[k], self.here) && (math.rand() % 3) == 0
+          want = self.here
+        elif self.fb[k] != home && (math.rand() % 25) == 0
+          want = self._toward(self.fb[k], home)
+        elif (math.rand() % 160) == 0
+          want = (self.fb[k] + ((math.rand() % 2) == 0 ? 1 : 3)) % 4
+        end
+        if want >= 0 && want != self.fb[k] && self._count(want) < self.BI_CAP[want]
+          self.fb[k] = want
+          self.dirty = true
+        end
+      end
+    end
+
+    # Nothing here dies, so the tank cannot empty - but without this it
+    # could only ever grow when somebody pressed a button, and coming back
+    # after a week to the identical tank is the thing persistence was meant
+    # to fix. One biome is considered a minute; it breeds only if it is
+    # under its cap and already holds two grown fish, so roughly one new
+    # fish every twenty minutes somewhere in the ocean. Food is still far
+    # faster, which keeps feeding worth doing.
+    if self.cfg_breed && self.tick % 60 == 0
+      var b = math.rand() % 4
+      if self._count(b) < self.BI_CAP[b] && self._grown(b) >= 2
+        if (math.rand() % 20) == 0
+          self._hatch(b)
+        end
+      end
+    end
+
+    if self.tick % 120 == 0 && self.dirty
+      self._save()
+    end
+  end
+
+  def _near(a, b)
+    return (a + 1) % 4 == b || (a + 3) % 4 == b
+  end
+
+  def _toward(from, to)
+    if (from + 1) % 4 == to || (from + 2) % 4 == to
+      return (from + 1) % 4
+    end
+    return (from + 3) % 4
+  end
+
+  def _grown(b)
+    var n = 0
+    for k : 0 .. size(self.fb) - 1
+      if self.fb[k] == b && self.stage(self.fage[k]) == 2
+        n += 1
+      end
+    end
+    return n
+  end
+
+  def _count(b)
+    var n = 0
+    for k : 0 .. size(self.fb) - 1
+      if self.fb[k] == b
+        n += 1
+      end
+    end
+    return n
+  end
+
+  def stage(age)
+    if age < 120
+      return 0
+    end
+    if age < 280
+      return 1
+    end
+    return 2
+  end
+
+  def rows_of(k)
+    var st = self.stage(self.fage[k])
+    if st == 0
+      return self.FRY
+    end
+    if st == 1
+      return self.JUV
+    end
+    return self.SP_ROWS[self.fs[k]]
+  end
+
+  # ---- per-frame, visible biome only --------------------------------------
+
+  def step()
+    self.tk += 1
+    var scale = 1.0 - self.dk * 0.55 / 1000.0
+
+    if self.feeding
+      self.foodY += 0.04
+      if self.foodY >= 13.0
+        self.feeding = false
+        self._calm()
+      end
+    end
+
+    var ate = false
+    var here_n = 0
+
+    for k : 0 .. size(self.fb) - 1
+      if self.fb[k] != self.here
+        continue
+      end
+      here_n += 1
+      var s = self.fs[k]
+      var st = self.stage(self.fage[k])
+      var w = st == 2 ? self.SP_W[s] * 2 : (st == 1 ? 8 : 3)
+      var h = st == 2 ? self.SP_H[s] : 1
+      var lo = self.SP_LO[s]
+      var hi = self.SP_HI[s]
+
+      if self.fturn[k] > 0
+        self.fturn[k] -= 1
+        if self.fturn[k] == 0
+          self.fdir[k] = self.fnext[k]
+        end
+      else
+        var want = 0
+        var mult = 1.0
+        var chase = self.feeding && self.fhungry[k]
+
+        if chase
+          self.fhold[k] = 0
+          var mid = self.fx[k] + w / 2.0
+          if mid < self.foodX - 1
+            want = 1
+          elif mid > self.foodX + 1
+            want = -1
+          end
+          self.fty[k] = self.clamp(self.foodY, lo * 1.0, hi * 1.0)
+          mult = 1.9
+        else
+          if self.fhold[k] > 0
+            self.fhold[k] -= 1
+          elif (math.rand() % 420) == 0
+            self.fhold[k] = 30 + math.rand() % 60
+          elif (math.rand() % 500) == 0
+            want = -self.fdir[k]
+          end
+          if (math.rand() % 150) == 0
+            self.fty[k] = lo + (math.rand() % (hi - lo + 1)) * 1.0
+          end
+        end
+
+        if want != 0 && want != self.fdir[k]
+          self.face(k, want)
+        elif self.fhold[k] == 0
+          self.fx[k] += self.fdir[k] * self.SP_SPD[s] * scale * mult
+        end
+
+        # The glass. A fish that has decided to leave carries on through it
+        # and surfaces in the neighbouring biome; everything else turns.
+        if self.fgo[k] == 0 && !chase && self.cfg_roam && self.fage[k] >= 120 && self.SP_ROAM[s] == 1
+          var home = self.SP_HOME[s]
+          var odds = self.fb[k] == home ? 2600 : 700
+          if (math.rand() % odds) == 0 && here_n > 1
+            self.fgo[k] = self.fdir[k]
+          end
+        end
+
+        if self.fgo[k] != 0
+          if self.fx[k] > width() + 2 || self.fx[k] < -16
+            self._leave(k)
+          end
+        elif self.fx[k] > width() - w - 1 && self.fdir[k] > 0
+          self.face(k, -1)
+        elif self.fx[k] < 1 && self.fdir[k] < 0
+          self.face(k, 1)
+        end
+      end
+
+      # A small detour keeps two passing adults from merging into a blob.
+      var target = self.fty[k]
+      if !self.feeding && k > 0 && st == 2
+        for j: 0..k-1
+          if self.fb[j] == self.here && math.abs(self.fx[j]-self.fx[k]) < 14 && math.abs(self.fy[j]-self.fy[k]) < 2.4
+            var away = self.fy[k] < self.fy[j] ? -2.6 : 2.6
+            target = self.clamp(self.fy[j]+away,lo,hi)
+          end
+        end
+      end
+      self.fy[k] += (target - self.fy[k]) * 0.04
+
+      if self.feeding && self.fhungry[k]
+        var dx = math.abs(self.fx[k] + w / 2.0 - self.foodX)
+        var dy = math.abs(self.fy[k] + h / 4.0 - self.foodY)
+        if dx <= 2.5 && dy <= 2.0
+          ate = true
+          self.feeding = false
+          self.crumbs()
+        end
+      end
+    end
+
+    if ate
+      self._calm()
+      if self.cfg_breed && self._count(self.here) < self.BI_CAP[self.here]
+        if (math.rand() % 2) == 0
+          self._hatch(self.here)
+        end
+      end
+    end
+
+    self._scenery_step()
+  end
+
+  # A fish leaves the glass and is handed to the next biome along. It arrives
+  # at the far edge facing inward, so the two halves of the journey line up.
+  def _leave(k)
+    var d = self.fgo[k]
+    var to = (self.fb[k] + (d > 0 ? 1 : 3)) % 4
+    if self._count(to) >= self.BI_CAP[to]
+      to = self.fb[k]                    # nowhere to go; turn around instead
+    end
+    self.fb[k] = to
+    self.fgo[k] = 0
+    self.fdir[k] = d
+    self.fnext[k] = d
+    self.fx[k] = d > 0 ? -10.0 : width() + 4.0
+    self.dirty = true
+  end
+
+  def _hatch(b)
+    var s = self._pick(b)
+    self.fb.push(b)
+    self.fs.push(s)
+    self.fage.push(0)
+    self.fx.push(8.0 + (math.rand() % 44))
+    self.fy.push(8.0)
+    self.fty.push(self.SP_LO[s] * 1.0 + 2)
+    var d = (math.rand() % 2) == 0 ? 1 : -1
+    self.fdir.push(d)
+    self.fnext.push(d)
+    self.fturn.push(0)
+    self.fhold.push(0)
+    self.fhungry.push(false)
+    self.fgo.push(0)
+    self.dirty = true
+    self._cue("d=16,o=6,b=180:g,c7")
+  end
+
+  def _scenery_step()
+    for k : 0 .. 7
+      if self.kl[k] > 0
+        self.kl[k] -= 1
+        self.ky[k] += 0.05
+        if self.ky[k] >= 13.0
+          self.kl[k] = 0
+        end
+      end
+    end
+
+    for b : 0 .. 7
+      if self.bpop[b] > 0
+        self.bpop[b] -= 1
+        if self.bpop[b] == 0
+          self.by[b] = 13.0
+          self.bx[b] = 2.0 + (math.rand() % 60)
+        end
+      else
+        self.by[b] -= self.by[b] < 6 ? 0.16 : 0.1
+        self.bph[b] += 0.15
+        if self.by[b] < 1.0
+          self.bpop[b] = 3
+        end
+      end
+    end
+
+    self.chestT = (self.chestT + 1) % 450
+    if self.chestT == 8 && self.here == 3
+      for j : 0 .. 2
+        var b = 5 + j
+        self.bpop[b] = 0
+        self.bx[b] = 25.0 + j * 2
+        self.by[b] = 10.0 - j * 1.5
+      end
+    end
+
+    if self.crabPause > 0
+      self.crabPause -= 1
+    else
+      self.crabX += self.crabDir * 0.05
+      if (math.rand() % 260) == 0
+        self.crabPause = 40 + math.rand() % 80
+      elif (math.rand() % 400) == 0
+        self.crabDir = -self.crabDir
+      end
+      if self.crabX > 55
+        self.crabDir = -1
+      elif self.crabX < 1
+        self.crabDir = 1
+      end
+    end
+
+    # Bioluminescence does not glow steadily, it pulses - so once in a
+    # while a bloom lights somewhere in the water, swells and goes out.
+    # Without an event the trench is a dark rectangle you pan past.
+    if self.bloomT > 0
+      self.bloomT -= 1
+    elif self.here == 2 && (math.rand() % 260) == 0
+      self.bloomT = 90
+      self.bloomX = 6 + math.rand() % 52
+      self.bloomY = 2 + math.rand() % 8
+    end
+
+    for j : 0 .. 2
+      self.jph[j] += 0.04
+      self.jy[j] += math.sin(self.jph[j]) * 0.06
+      self.jx[j] += 0.03 * (j % 2 == 0 ? 1 : -1)
+      if self.jx[j] > 60
+        self.jx[j] = 2.0
+      elif self.jx[j] < 1
+        self.jx[j] = 60.0
+      end
+    end
+
+    if self.visOn
+      self.visX += self.visDir * 0.18
+      if self.visX < -36 || self.visX > 74
+        self.visOn = false
+      end
+    elif (math.rand() % 1200) == 0
+      self.visOn = true
+      var pool = self.BI_SHAPE[self.here]
+      self.visShape = pool[math.rand() % size(pool)]
+      self.visDir = (math.rand() % 2) == 0 ? 1 : -1
+      self.visX = self.visDir > 0 ? -35.0 : 65.0
+      self.visY = 3 + math.rand() % 3
+    end
+  end
+
+
+  # Sunbeams taper into the water. Use horizontal runs for all gradients.
+  def ocean()
+    var p = self.pal
+    var t = self.tp
+    var a = int(13 + 4*math.sin(t*0.71))
+    var b = int(43 + 6*math.cos(t*0.52))
+    var w = self.water
+    var beam = self.shafts
+    for y: 0..56
+      line(0,y,63,y,w[y])
+      var dx = y/3
+      var c = beam[y]
+      line(a-dx,y,a+4-dx,y,c)
+      line(a+8-dx,y,a+9-dx,y,c)
+      line(b-dx,y,b+7-dx,y,c)
+      line(b+12-dx,y,b+14-dx,y,c)
+    end
+    for i: 0..13
+      var m = self.MOT[i]
+      pixel((m[0]+int(t*m[2]))&63,5+m[1],p[8])
+    end
+    if self.here != 2
+      for i: 0..15
+        var x = (i*19+int(t*(2+i%4)))%70-4
+        var y = (i*7)%4
+        line(x,y,x+2+i%6,y,i%3 == 0 ? p[9] : p[8])
+      end
+    end
+    # A distant shoal follows the current.
+    var pos = int(t*4)%92-26
+    for i: 0..5
+      var x = pos+i*4
+      var y = 16+(i*17)%11+int(2*math.sin(t+i))
+      line(x,y,x+2,y,w[39])
+      pixel(x-1,y-1,w[39])
+      pixel(x-1,y+1,w[39])
+    end
+    if self.visOn
+      var rows = self.SHADOWS[self.visShape]
+      var right = self.visDir > 0
+      if self.visShape == 0 right = !right end
+      for r: 0..size(rows)-1
+        var row = rows[r]
+        for j: 0..size(row)-1
+          if row[j] != "."
+            rect_fill(int(self.visX)+2*(right ? j : size(row)-1-j), self.visY*4+2*r,2,2,w[42])
+          end
+        end
+      end
+    end
+  end
+
+  def kelp(x, tall, c, tip)
+    var y = 57
+    var prev = x
+    var phase = self.tp*1.6+x
+    for j: 1..tall
+      var q = x+int(math.sin(phase-j*0.52)*j*0.28)
+      line(prev,y,q,y-4,c)
+      var s = j%2 == 0 ? 1 : -1
+      line(q,y-4,q+3*s,y-7,c)
+      line(q+s,y-4,q+3*s,y-6,tip)
+      prev = q
+      y -= 4
+    end
+  end
+
+  def coral(x,y,c,tip)
+    rect_fill(x-1,y-10,3,11,c)
+    rect_fill(x-5,y-6,10,2,c)
+    rect_fill(x-5,y-9,2,4,c)
+    rect_fill(x+4,y-12,2,8,c)
+    line(x-1,y-10,x-1,y-4,tip)
+    line(x+4,y-12,x+5,y-12,tip)
+    line(x-5,y-9,x-4,y-9,tip)
+    pixel(x,y-11,tip)
+  end
+
+  def wreck()
+    var p = self.pal
+    var d = self.ink
+    var wood = p[11]
+    line(38,48,32,19,d)
+    line(39,48,33,19,d)
+    line(20,33,48,27,d)
+    line(32,23,19,45,d)
+    line(33,22,57,38,d)
+    for i: 0..7
+      line(33-i,20+i/4,33-i,24-i/4,p[7])
+    end
+    for y: 0..15
+      line(14+y/2,43+y,57,35+y,y%4 == 0 ? wood : d)
+    end
+    for i: 0..3
+      var x = 25+8*i
+      var y = 47-i*2
+      circle(x,y,2,wood)
+      pixel(x,y,p[10])
+    end
+    var top = self.chestT < 42 ? 45 : 49
+    rect_fill(21,51,13,6,wood)
+    rect_fill(21,top,13,3,wood)
+    line(21,top,33,top,p[10])
+    line(21,52,33,52,p[10])
+    for i: 0..1
+      rect_fill(22+i*9,52,2,5,p[10])
+    end
+    if top == 45
+      rect_fill(22,49,11,3,p[10])
+      pixel(23+(self.tk/2)%9,49,p[12])
+    end
+    rect_fill(27,52,2,2,d)
+  end
+
+  def seabed()
+    var p = self.pal
+    var b = self.here
+    var d = self.ink
+    var back = self.water[46]
+    var grass = self.lift(p[5],50)
+    for i: 0..8
+      circle_fill(i*8,56,5+(i*13)%8,back)
+    end
+    if b == 0
+      self.kelp(55,8,grass,p[5])
+      self.kelp(3,6,grass,p[5])
+      self.coral(14,55,p[7],p[13])
+      self.coral(48,57,self.dim(0xB543DF,self.dk),p[7])
+      self.kelp(21,3,grass,p[5])
+    elif b == 1
+      for i: 0..7
+        self.kelp(2+8*i,5+(i*5)%8,grass,p[5])
+      end
+    elif b == 2
+      for i: 0..10
+        var x = i*6
+        var n = 3+(i*17)%13
+        for j: -3..3
+          var h = n*(4-math.abs(j))/4
+          line(x+j,0,x+j,h,d)
+          line(x+j,57,x+j,57-h,p[4])
+        end
+        pixel(x,57-n,p[9])
+      end
+      if self.bloomT > 0
+        var r = (90-self.bloomT)/5
+        var glow = self.mix(p[9],p[1],r*55)
+        for i: 0..11
+          pixel(self.bloomX+int(r*math.sin(i*0.524)),4*self.bloomY+int(r*math.cos(i*0.524)),glow)
+        end
+      end
+    else
+      self.wreck()
+      self.kelp(10,6,grass,p[5])
+    end
+    for i: 0..1
+      var x = i*61+1
+      circle_fill(x,56,9,p[6])
+      circle_fill(x,58,8,d)
+      circle_fill(9+46*i,56,4,p[6])
+      circle_fill(9+46*i,58,4,d)
+      if b != 2 self.kelp(5+54*i,4+i,p[5],p[13]) end
+    end
+    var sand = p[4]
+    var shade = self.lift(sand,60)
+    var lit = self.lift(sand,138)
+    rect_fill(0,57,64,7,shade)
+    for i: 0..15
+      var x = i*4
+      var y = 56+int(1.6*math.sin(i*0.8))
+      rect_fill(x,y,4,4,sand)
+      line(x,y,x+3,y,lit)
+      pixel(x+i%3,y+2,shade)
+      line(x,61+i%3,x+1,61+i%3,sand)
+    end
+    if b != 2
+      var x = int(self.crabX)
+      var y = 57+(self.tk/5)%2
+      rect_fill(x+1,57,6,3,p[7])
+      rect_fill(x,55,2,2,p[7])
+      rect_fill(x+6,55,2,2,p[7])
+      pixel(x+2,56,p[12])
+      pixel(x+2,57,d)
+      pixel(x+5,57,d)
+      pixel(x+5,56,p[12])
+      pixel(x+1,y+3,p[7])
+      pixel(x+6,118-y,p[7])
+    end
+  end
+
+  def jelly()
+    var p = self.pal
+    for j: 0..2
+      var x = int(self.jx[j])
+      var y = int(self.jy[j]*4)
+      var phase = self.jph[j]*3
+      var h = int(1.7*math.sin(phase))
+      var rim = j == 1 ? p[7] : p[9]
+      var bell = j == 1 ? self.dim(0x951569,self.dk) : self.dim(0x3461EA,self.dk)
+      for i: -1..1
+        var slide = int(math.sin(phase+i)*2)
+        line(x+i*3,y,x+i*3+slide,y+4,bell)
+        line(x+i*3+slide,y+4,x+i*3,y+8-h-math.abs(i),rim)
+      end
+      rect_fill(x-4,y-2,9,4,bell)
+      rect_fill(x-3,y-4+h,7,3-h,bell)
+      line(x-2,y-5+h,x+2,y-5+h,rim)
+      line(x-4,y+1,x+4,y+1,rim)
+      pixel(x-2,y-2,p[12])
+    end
+  end
+
+  def draw_fish(k)
+    var s = self.fs[k]
+    var rows = self.rows_of(k)
+    var p = self.pal
+    var body = self.dim(self.SP_BODY[s],self.dk)
+    var tail = self.dim(self.SP_TAIL[s],self.dk)
+    var bottom = self.lift(body,69)
+    var top = self.mix(body,p[12],310)
+    var right = self.fdir[k] > 0
+    var x = int(self.fx[k])
+    var y = int(4*self.fy[k]+math.sin(self.tp*2.7+k))
+    var scale = self.fage[k] < 120 ? 1 : 2
+    var w = size(rows[0])
+    var h = size(rows)
+    var flap = ((self.tk/5+k)&1)
+    if self.fturn[k] > 0
+      rect_fill(x+w*scale/2-1,y,2,h*scale,body)
+      return
+    end
+    for r: 0..h-1
+      var row = rows[r]
+      var py = y+r*scale
+      for j: 0..w-1
+        var ch = row[j]
+        if ch == "." continue end
+        var px = x+(right ? j : w-1-j)*scale
+        if ch == "e"
+          rect_fill(px,py,scale,scale,p[12])
+          pixel(px+(right ? scale-1 : 0),py,self.ink)
+        elif ch == "t"
+          rect_fill(px,py+flap,scale,scale,tail)
+        elif ch == "w"
+          rect_fill(px,py,scale,scale,p[13])
+        elif ch == "f"
+          rect_fill(px,py,scale,scale,tail)
+          pixel(px,py,p[13])
+        else
+          rect_fill(px,py,scale,scale,body)
+          if scale == 2
+            if r == 0 line(px,py,px+1,py,top) end
+            if r == h-1 line(px,py+1,px+1,py+1,bottom) end
+          end
+        end
+      end
+    end
+    if s == 7 && h == 4
+      var tip = x+(right ? 9 : 0)
+      line(x+4,y,tip,y-3,tail)
+      circle_fill(tip,y-3,1,p[10])
+      pixel(tip,y-3,p[12])
+    elif s == 8
+      pixel(x+1,y,p[9])
+    end
+  end
+
+  def draw()
+    var t = now_ms()
+    self._resolve(t)
+    self.dk = self._dark()
+    self._palette()
+    if t-self.last >= 33 || t < self.last
+      self.last = t
+      self.step()
+    end
+    self.tp = (t & 0x7FFFFF)/1000.0
+    self.ocean()
+    self.seabed()
+    if self.here == 2 || self.dk > 500 self.jelly() end
+    for k: 0..size(self.fb)-1
+      if self.fb[k] == self.here self.draw_fish(k) end
+    end
+    var p = self.pal
+    for k: 0..7
+      if self.kl[k] > 0
+        pixel(int(self.kx[k]),int(4*self.ky[k]),p[10])
+      end
+      var x = int(self.bx[k]+math.sin(self.bph[k])*1.6)
+      var y = int(4*self.by[k])
+      if self.bpop[k] > 0
+        pixel(x-1,2,p[9])
+        pixel(x+2,1,p[9])
+      elif k%3 == 0
+        circle(x,y,1,p[8])
+        pixel(x,y-1,p[12])
+      else
+        pixel(x,y,p[9])
+      end
+    end
+    if self.feeding
+      rect_fill(int(self.foodX),int(self.foodY*4),2,2,p[10])
+    end
+    if self.pend_n > 0
+      pixel(0,0,p[12])
+      pixel(63,0,p[12])
+    end
+    if self.label_at > 0 && t-self.label_at < 1400
+      var nm = self.BI_NAME[self.here]
+      var x = (64-text_ink_width(nm))/2
+      rect_fill(x-2,1,68-x*2,8,self.ink)
+      text(x,7,nm,p[12])
+    end
+  end
+end
+return App()

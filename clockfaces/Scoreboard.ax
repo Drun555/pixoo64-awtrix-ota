@@ -1,0 +1,68 @@
+# @name Scoreboard
+# @display 64x64
+# @author Drun555
+# @version 1.0.0
+# @desc PAPG / Select for blue, right for red. Hold right to reset.
+# @ondemand
+# @config style select "Style" default=Classic options=Classic,Diagonal,Stacked
+
+
+class Scoreboard
+
+  var a,b,style,held
+  def init()
+    self.a = store.get("blue",0)
+    self.b = store.get("red",0)
+    self.style = store.get("style","Classic")
+  end
+  def on_button_event(btn,ev)
+    if ev=="press" self.held=false
+    elif ev=="long" && btn=="right"
+      self.a=0 self.b=0 self.held=true
+    elif ev=="release"
+      if !self.held
+        if btn=="right" self.b+=1 else self.a+=1 end
+      end
+      store.set("blue",self.a) store.set("red",self.b)
+    end
+    return true
+  end
+
+  # 3x5 pixel lettering, centred on (cx,cy).
+  def label(cx,cy,s,k,c)
+    var x = cx-((size(s)*4-1)*k)/2
+    for i:0..size(s)-1
+      var m = {"0":31599,"1":11415,"2":29671,"3":29647,"4":23497,"5":31183,
+               "6":31215,"7":29257,"8":31727,"9":31695,":":1040,
+               "B":27566,"U":23407,"S":31183,"Y":23186,"R":27565,"E":31207,
+               "T":29842,"P":31716,"A":23533}.find(s[i],0)
+      for j:0..14
+        if m & (16384>>j) rect_fill(x+j%3*k,cy-5*k/2+j/3*k,k,k,c) end
+      end
+      x+=k*4
+    end
+  end
+
+  def draw()
+    var a=str(self.a) var b=str(self.b)
+    var k=min(5,28/(4*max(size(a),size(b))-1))
+    if k==0
+      clear(0x123b46)
+      text(2,17,a,0x76acff) text(2,47,b,0xff8177)
+    elif self.style=="Diagonal"
+      clear(0xd2ed67)
+      for y:0..63 rect_fill(0,y,64-y,1,0x30204d) end
+      rect_fill(3,3,3,3,0x90bfff) rect_fill(58,58,3,3,0xa32245)
+      self.label(16,16,a,k,0xf4ebff) self.label(48,48,b,k,0x232914)
+    elif self.style=="Stacked"
+      clear(0x123b46) rect_fill(0,32,64,32,0xf6bd8a)
+      rect_fill(4,4,4,4,0x76acff) rect_fill(56,56,4,4,0xa32245)
+      self.label(44,16,a,k,0xdffbfa) self.label(19,48,b,k,0x402035)
+    else
+      clear(0x174bae) rect_fill(32,0,32,64,0xa82038)
+      self.label(16,32,a,k,0xf0f7ff) self.label(48,32,b,k,0xfff3ef)
+    end
+  end
+end
+
+return Scoreboard()

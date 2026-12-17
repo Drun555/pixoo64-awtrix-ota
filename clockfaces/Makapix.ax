@@ -1,0 +1,256 @@
+# @name Makapix
+# @display 64x64
+# @version 1.1.0
+# @desc Makapix Club player. Press Select for the next artwork.
+# @config token text "Player API token" maxlen=256 hint="mpx_live_..." help="Use a player token only. AWTRIX stores it in plain text."
+# @config feed select "Collection" default=Promoted options=Promoted,All,Mine,Artist,Hashtag,Reactions
+# @config filter text "Artist or hashtag" maxlen=80 help="For Artist, Hashtag or Reactions. Omit @ and #."
+# @config order select "Order" default=Shuffle options=Shuffle,Latest
+# @config media select "Artwork" default=Mixed options=Mixed,Animated,Still
+# @config seconds slider "Change artwork after" min=8 max=120 default=15 unit=s
+# @config clock select "Clock size" default=Small options=Small,Large,Off
+# @config corner select "Position" default=BottomRight options=TopLeft,TopRight,BottomLeft,BottomRight,BottomCenter
+# @config ink color "Clock color" default=#FFFFFF
+# @config credit bool "Show artist on arrival" default=false
+# @config report bool "Report animation views" default=true help="Send one event to Makapix when an animation first appears."
+#
+# Fetch pixels from the vault. Only the player API gets the token.
+# Select skips a picture, left/right remain AWTRIX controls.
+
+import json
+import math
+import string
+
+class Makapix
+  var token,channel,filter,shuffle,media,period,credit,clock,corner,ink
+  var queue,seed,cursor,fetchAt,status,busy,backoff
+  var art,author,since,pending,started,skip
+  var report,views,viewAt,confirmed
+  var numbers,stamp,dots
+
+  def init()
+    self.token=store.get("token","")
+    var channels={"Promoted":"promoted","All":"all","Mine":"user","Artist":"by_user",
+                  "Hashtag":"hashtag","Reactions":"reactions"}
+    self.channel=channels.find(store.get("feed","Promoted"),"promoted")
+    self.filter=store.get("filter","")
+    if size(self.filter)>0 && (self.filter[0]=="#" || self.filter[0]=="@")
+      self.filter=self.filter[1..]
+    end
+    self.shuffle=store.get("order","Shuffle")=="Shuffle"
+    self.media=store.get("media","Mixed")
+    self.period=clamp(int(num(store.get("seconds",15),15)),8,120)*1000
+    self.credit=store.get("credit",false)
+    self.report=store.get("report",true)
+    self.views=[] self.viewAt=0 self.confirmed=false
+    self.clock=store.get("clock","Small")
+    self.corner=store.get("corner","BottomRight")
+    self.ink=store.get("ink",0xffffff)
+    self.numbers=[31599,11415,29671,29647,23497,31183,31215,29257,31727,31695,448]
+    self.stamp=-2 self.dots=[]
+    self.queue=[] self.seed=0 self.cursor=nil self.fetchAt=0 self.busy=false
+    self.art="" self.author="" self.pending=nil self.since=0 self.skip=false
+    self.status="Makapix" self.backoff=15000
+    if !size(self.token)
+      self.status="Set token" self.fetchAt=-1
+    elif !size(self.filter) && (self.channel=="hashtag" || self.channel=="by_user" || self.channel=="reactions")
+      self.status=self.channel=="hashtag" ? "Set tag" : "Set artist"
+      self.fetchAt=-1
+    end
+  end
+
+  def loop()
+    if size(self.views) && self.viewAt>=0 && now_ms()>=self.viewAt self.sendView() end
+    if self.busy || self.fetchAt<0 || now_ms()<self.fetchAt || size(self.queue)>1 return end
+    var still=self.media=="Still"
+    var rules=[{"field":"width","op":"eq","value":64},
+               {"field":"height","op":"eq","value":64},
+               {"field":"file_format","op":"eq","value":still ? "png" : "gif"},
+               {"field":"file_bytes","op":"lte","value":still ? 524288 : 8192}]
+    if self.media!="Mixed"
+      rules.push({"field":"frame_count","op":still ? "eq" : "gt","value":1})
+    end
+    var q={"request_type":"query_posts","channel":self.channel,"limit":10,
+           "sort":self.shuffle ? "random" : "server_order","criteria":rules,
+           "include_fields":["owner_handle","width","height","frame_count"]}
+    if self.channel=="hashtag" q["hashtag"]=self.filter end
+    if self.channel=="by_user" || self.channel=="reactions" q["user_handle"]=self.filter end
+    if self.shuffle
+      if self.cursor==nil self.seed=math.rand()%1000000000 end
+      q["random_seed"]=self.seed
+    end
+    if self.cursor!=nil q["cursor"]=self.cursor end
+    self.busy=true
+    http.post("https://makapix.club/api/player/rpc",json.dump(q),/b,s->self.read(b,s),self.options(16384))
+  end
+
+  def options(cap)
+    return {"headers":{"Authorization":"Bearer "+self.token,"Content-Type":"application/json",
+                       "Accept":"application/json"},"cap":cap,"timeout":12}
+  end
+
+  # Convert UTC epoch days to a Gregorian date using March-based years.
+  # Makapix substitutes server time for the epoch if NTP hasn't synced yet.
+  def utc(ms)
+    if ms<0 return "1970-01-01T00:00:00Z" end
+    var sec=ms/1000
+    var z=sec/86400+719468
+    var era=z/146097
+    var d=z%146097
+    var y=(d-d/1460+d/36524-d/146096)/365
+    var dayOfYear=d-(365*y+y/4-y/100)
+    var mp=(5*dayOfYear+2)/153
+    var m=mp<10 ? mp+3 : mp-9
+    return string.format("%04d-%02d-%02dT%02d:%02d:%02dZ",
+      y+era*400+(m<=2 ? 1 : 0),m,dayOfYear-(153*mp+2)/5+1,sec/3600%24,sec/60%60,sec%60)
+  end
+
+  def sendView()
+    var v=self.views[0] self.views.remove(0)
+    self.viewAt=-1
+    var event={"post_id":v[0],"timestamp":self.utc(v[1]),"timezone":"","intent":"channel",
+               "play_order":self.shuffle ? 2 : 0,"channel":self.channel}
+    if self.channel=="hashtag" event["channel_hashtag"]=self.filter end
+    http.post("https://makapix.club/api/player/events/view",json.dump(event),
+              /b,s->self.viewResult(s),self.options(512))
+  end
+
+  def viewResult(s)
+    # Do not retry an uncertain delivery. Leave room for rapid manual skips.
+    self.viewAt=now_ms()+5000
+    if s!=202 && s!=200
+      log("View event failed, HTTP "+str(s))
+    elif !self.confirmed
+      self.confirmed=true
+      log("View event acknowledged, HTTP "+str(s))
+    end
+  end
+
+  def read(b,s)
+    self.busy=false
+    var d=s==200 && b ? json.load(b) : nil
+    if !isinstance(d,map) || !d.find("success") || !isinstance(d.find("posts"),list)
+      if s==401 || s==403
+        self.status="Check token" self.fetchAt=-1
+      else
+        self.status=s==0 ? "Offline" : (s==429 ? "Rate limit" : "Check feed")
+        if s==429 self.backoff=max(60000,self.backoff) end
+        self.fetchAt=now_ms()+self.backoff
+        self.backoff=min(300000,self.backoff*2)
+        if s==400 || s==422 self.cursor=nil end
+      end
+      return
+    end
+    self.backoff=15000
+    self.cursor=d.find("has_more") ? d.find("next_cursor") : nil
+    var ext=self.media=="Still" ? ".png" : ".gif"
+    for p:d["posts"]
+      if !isinstance(p,map) || p.find("width")!=64 || p.find("height")!=64 continue end
+      var path=p.find("storage_shard") var key=p.find("storage_key")
+      if type(path)!="string" || type(key)!="string" continue end
+      # The RPC art_url can point to WebP even when the query matches a GIF.
+      var url="https://vault.makapix.club/"+path+"/"+key+ext
+      if url==self.art || (self.pending!=nil && url==self.pending[0]) continue end
+      var name=p.find("owner_handle")
+      var id=p.find("post_id")
+      if type(id)!="int" || id<=0 || num(p.find("frame_count"),0)<=1 id=nil end
+      self.queue.push([url,type(name)=="string" ? name : "",id])
+    end
+    self.status=size(self.queue) ? "Makapix" : "No matches"
+    self.fetchAt=now_ms()+(self.cursor!=nil ? 10000 : (size(self.queue) ? 30000 : 180000))
+  end
+
+  def on_button(btn)
+    if btn!="select" return false end
+    self.skip=true
+    return true
+  end
+
+  # While the next download is in flight, leave the old GIF playing.
+  def gallery(t)
+    if self.pending==nil && size(self.queue) && (!size(self.art) || self.skip || t-self.since>=self.period)
+      self.pending=self.queue[0] self.queue.remove(0)
+      self.started=t self.skip=false
+    end
+    if self.pending!=nil
+      if icon(self.pending[0],0,0)
+        self.art=self.pending[0] self.author=self.pending[1]
+        # This transition only happens once, after icon() actually paints a frame.
+        if self.report && self.pending[2]!=nil && size(self.views)<4
+          self.views.push([self.pending[2],epoch_ms()])
+        end
+        self.pending=nil self.since=t self.skip=false
+        return true
+      elif t-self.started>25000 || self.skip
+        self.pending=nil self.skip=true self.status="Retrying"
+      end
+    end
+    return size(self.art)>0 && icon(self.art,0,0)
+  end
+
+  # A tiny dusk scene also serves as a clock during connection loss.
+  def dusk(t)
+    var sky=[0x0c102c,0x151946,0x26245c,0x423074,0x6a3b82,0xa44e87,0xe06b85,0xff9979]
+    for i:0..7 rect_fill(0,i*5,64,5,sky[i]) end
+    for i:0..13
+      pixel((i*37+7)%64,(i*17+2)%22,(i+t/600)%6==0 ? 0xfffada : 0x7d80ae)
+    end
+    circle_fill(41,32,9,0xffe6a1)
+    for i:0..4 rect_fill(31,32+i*2,21,1,i<2 ? 0xf88a85 : 0xd96d88) end
+    for x:0..63
+      var y=31+math.abs(x-11)/2
+      y=min(y,29+math.abs(x-57)/2)
+      rect_fill(x,y,1,64-y,0x4c376d)
+      y=min(37+math.abs(x-4)/3,34+math.abs(x-62)/2)
+      rect_fill(x,y,1,64-y,0x181737)
+    end
+    var w=text_ink_width(self.status)
+    text((64-w)/2,50,self.status,0xffdfce)
+    if self.busy || self.pending!=nil
+      for i:0..2 pixel(29+i*3,53,t/250%3==i ? 0xffdfa8 : 0x794e76) end
+    end
+  end
+
+  def timepiece()
+    if self.clock=="Off" return end
+    var h=hour() var m=minute()
+    var stamp=h<0 ? -1 : h*60+m
+    var k=self.clock=="Large" ? 2 : 1
+    if stamp!=self.stamp
+      self.stamp=stamp self.dots=[]
+      var ds=h<0 ? [10,10,10,10] : [h/10,h%10,m/10,m%10]
+      for i:0..3
+        var mask=self.numbers[ds[i]]
+        var x=i*4+(i>=2 ? 2 : 0)
+        for j:0..14
+          if mask & (16384>>j) self.dots.push([x+j%3,j/3]) end
+        end
+      end
+      self.dots.push([8,1]) self.dots.push([8,3])
+    end
+    var c=self.corner
+    var x=c=="TopLeft" || c=="BottomLeft" ? 2 : (c=="BottomCenter" ? (64-17*k)/2 : 62-17*k)
+    var y=c=="TopLeft" || c=="TopRight" ? 2 : 62-5*k
+    for pad:[1,0]
+      var col=pad ? 0x090917 : self.ink
+      for pt:self.dots rect_fill(x+pt[0]*k-pad,y+pt[1]*k-pad,k+pad*2,k+pad*2,col) end
+    end
+  end
+
+  def draw()
+    var t=now_ms()
+    clear(0)
+    if !self.gallery(t)
+      self.dusk(t)
+    elif self.credit && size(self.author) && t-self.since<3000
+      var y=self.corner=="TopLeft" || self.corner=="TopRight" ? 55 : 0
+      rect_fill(0,y,64,9,0x090917)
+      var label="@"+self.author
+      var w=text_ink_width(label)
+      text(w<64 ? (64-w)/2 : 1-(w-62)*clamp(t-self.since-350,0,2250)/2250,y+7,label,0xffefcf)
+    end
+    self.timepiece()
+  end
+end
+
+return Makapix()

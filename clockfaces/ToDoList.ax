@@ -1,0 +1,158 @@
+# @name ToDoList
+# @display 64x64
+# @author Drun555
+# @version 1.1.0
+# @desc PAPG / Scrolling Home Assistant tasks, open items first.
+# @ondemand
+# @config entity text "To-do entity" hint="todo.shopping_list"
+# @config url text "Home Assistant URL" default="https://ha.drun.space"
+# @config token text "Long-lived access token" maxlen=512 help="Stored in plain text by AWTRIX. Use a dedicated account."
+
+import json
+import string
+
+class ToDoList
+
+  var url,token,next,status,ids
+  def connect(key,domain)
+    self.url=store.get("url","https://ha.drun.space")
+    self.token=store.get("token","")
+    self.next=0 self.ids=[]
+    if size(self.url)>0 && self.url[-1]=="/" self.url=self.url[0..-2] end
+    for v:string.split(store.get(key,""),",")
+      var id=string.replace(v," ","")
+      if string.find(id,domain+".")!=0 || size(id)<=size(domain)+1 continue end
+      var ok=true
+      for i:size(domain)+1..size(id)-1
+        if string.find("abcdefghijklmnopqrstuvwxyz0123456789_",id[i])<0 ok=false break end
+      end
+      if ok && self.ids.find(id)==nil self.ids.push(id) end
+      if size(self.ids)==8 break end
+    end
+    self.status="Loading"
+    if size(self.ids)==0 self.status="Set entity" end
+    if !size(self.token) self.status="Set token" end
+    if string.find(self.url,"https://")!=0 self.status="HTTPS only" end
+    if self.status!="Loading" self.next=-1 end
+  end
+  def options()
+    return {"headers":{"Authorization":"Bearer "+self.token,"Content-Type":"application/json",
+                       "Accept":"application/json"},"cap":24576,"timeout":9}
+  end
+  def failed(s)
+    if s==401 || s==403 return "Check token" end
+    if s==404 return "Bad entity" end
+    if s==0 return "Offline" end
+    return s==200 ? "Bad reply" : "HTTP "+str(s)
+  end
+  # Preserve complete UTF-8 code points when wrapping long words.
+  def wrap(s,limit,n)
+    var lines=[]
+    var buf=""
+    var used=0
+    var i=0
+    var br=-1
+    while i<size(s)
+      var b=string.byte(s[i])
+      var len=b<128 ? 1 : (b<224 ? 2 : (b<240 ? 3 : 4))
+      if b<=32
+        if used==0 || br==size(buf)-1 i+=1 continue end
+        br=size(buf)
+        buf+=" "
+      else
+        buf+=s[i..i+len-1]
+      end
+      used+=1 i+=len
+      if used==limit && i<size(s)
+        if size(lines)==n-1
+          lines.push(buf+"…")
+          return lines
+        end
+        if br>0 && string.byte(s[i])>32
+          i-=size(buf)-br-1
+          buf=buf[0..br-1]
+        end
+        lines.push(buf)
+        buf="" used=0 br=-1
+      end
+    end
+    if size(buf)>0 lines.push(buf) end
+    return lines
+  end
+
+  var rows,total,start,last
+  def init()
+    self.connect("entity","todo")
+    self.last="" self.rows=[] self.total=0 self.start=0
+  end
+  def loop()
+    if self.next<0 || now_ms()<self.next return end
+    self.next=now_ms()+40000
+    var data={"entity_id":self.ids[0],"status":["needs_action","completed"]}
+    http.post(self.url+"/api/services/todo/get_items?return_response",json.dump(data),
+              /b,s->self.read(b,s),self.options())
+  end
+  def read(b,s)
+    self.next=now_ms()+15000
+    self.status=self.failed(s)
+    if s!=200 || !b return end
+    if self.last==b self.status=size(self.rows)>0 ? "" : "No tasks" return end
+    var data=json.load(b)
+    for k:["service_response",self.ids[0],"items"]
+      if !isinstance(data,map) return end
+      data=data.find(k)
+    end
+    if !isinstance(data,list) return end
+    self.total=0 self.rows=[]
+    for done:[false,true]
+      for item:data
+        if !isinstance(item,map) || (item.find("status")=="completed")!=done continue end
+        var title=item.find("summary")
+        if type(title)!="string" || !size(title) continue end
+        var lines=self.wrap(title,10,8)
+        if !size(lines) continue end
+        self.rows.push([done,lines])
+        self.total+=4+8*size(lines)
+        if self.total>=1200 break end
+      end
+      if self.total>=1200 break end
+    end
+    self.last=b self.start=now_ms()
+    self.status=size(self.rows)>0 ? "" : "No tasks"
+  end
+  def draw()
+    clear(0x111b24)
+    if self.status!="" text(2,9,self.status,0x9caeb5) return end
+    var y=0
+    var over=self.total-64
+    if over>0
+      var cycle=2*(over+18)
+      var phase=(now_ms()-self.start)/55%cycle
+      y=-clamp(min(phase-18,cycle-phase),0,over)
+    end
+    var alternate=false
+    for row:self.rows
+      if y>=64 break end
+      var h=4+8*size(row[1])
+      if y+h>0
+        if alternate rect_fill(0,y,64,h,0x16232d) end
+        line(0,y+h-1,63,y+h-1,0x273842)
+        var done=row[0]
+        rect(2,y+3,5,5,done ? 0x9caeb5 : 0x6ee1c1)
+        if done
+          line(3,y+5,4,y+6,0x9caeb5)
+          line(4,y+6,6,y+4,0x9caeb5)
+        end
+        var base=y+8
+        for s:row[1]
+          text(10,base,s,done ? 0x9caeb5 : 0xe8f5f1)
+          if done line(10,base-3,9+text_ink_width(s),base-3,0x9caeb5) end
+          base+=8
+        end
+      end
+      alternate=!alternate y+=h
+    end
+  end
+end
+
+return ToDoList()

@@ -1,0 +1,227 @@
+# @name Today
+# @display 64x64
+# @author Drun555
+# @version 1.1.0
+# @desc PAPG / Local date and countdown to the next Home Assistant event.
+# @ondemand
+# @config calendar text "Calendars, comma-separated" hint="calendar.home"
+# @config url text "Home Assistant URL" default="https://ha.drun.space"
+# @config token text "Long-lived access token" maxlen=512 help="Stored in plain text by AWTRIX. Use a dedicated account."
+
+import json
+import string
+
+class Today
+
+  var url,token,next,status,ids
+  def connect(key,domain)
+    self.url=store.get("url","https://ha.drun.space")
+    self.token=store.get("token","")
+    self.next=0 self.ids=[]
+    if size(self.url)>0 && self.url[-1]=="/" self.url=self.url[0..-2] end
+    for v:string.split(store.get(key,""),",")
+      var id=string.replace(v," ","")
+      if string.find(id,domain+".")!=0 || size(id)<=size(domain)+1 continue end
+      var ok=true
+      for i:size(domain)+1..size(id)-1
+        if string.find("abcdefghijklmnopqrstuvwxyz0123456789_",id[i])<0 ok=false break end
+      end
+      if ok && self.ids.find(id)==nil self.ids.push(id) end
+      if size(self.ids)==8 break end
+    end
+    self.status="Loading"
+    if size(self.ids)==0 self.status="Set entity" end
+    if !size(self.token) self.status="Set token" end
+    if string.find(self.url,"https://")!=0 self.status="HTTPS only" end
+    if self.status!="Loading" self.next=-1 end
+  end
+  def options()
+    return {"headers":{"Authorization":"Bearer "+self.token,"Content-Type":"application/json",
+                       "Accept":"application/json"},"cap":24576,"timeout":9}
+  end
+  def failed(s)
+    if s==401 || s==403 return "Check token" end
+    if s==404 return "Bad entity" end
+    if s==0 return "Offline" end
+    return s==200 ? "Bad reply" : "HTTP "+str(s)
+  end
+  # Seconds relative to local midnight. Convert ISO timestamps with a
+  # Z or an explicit offset, including events that cross a date boundary.
+  def days(y,m,d)
+    if m<3 y-=1 m+=12 end
+    return y*365+y/4-y/100+y/400+(153*(m-3)+2)/5+d
+  end
+  def seconds()
+    return hour()*3600+minute()*60+second()
+  end
+  def offset()
+    var off=self.seconds()-epoch_ms()/1000%86400
+    if off>50400 off-=86400 elif off< -43200 off+=86400 end
+    return off
+  end
+  def localSec(s)
+    if type(s)!="string" || size(s)<16 return nil end
+    var date=self.days(int(s[0..3]),int(s[5..6]),int(s[8..9]))
+    var t=(date-self.days(year(),month(),day()))*86400
+    t+=int(s[11..12])*3600+int(s[14..15])*60
+    if size(s)>=19 t+=int(s[17..18]) end
+    if s[-1]=="Z"
+      t+=self.offset()
+    elif s[-6]=="+" || s[-6]=="-"
+      var shift=int(s[-5..-4])*3600+int(s[-2..-1])*60
+      t+=self.offset()-(s[-6]=="+" ? shift : -shift)
+    end
+    return t
+  end
+  # Preserve complete UTF-8 code points when wrapping long words.
+  def wrap(s,limit,n)
+    var lines=[]
+    var buf=""
+    var used=0
+    var i=0
+    var br=-1
+    while i<size(s)
+      var b=string.byte(s[i])
+      var len=b<128 ? 1 : (b<224 ? 2 : (b<240 ? 3 : 4))
+      if b<=32
+        if used==0 || br==size(buf)-1 i+=1 continue end
+        br=size(buf)
+        buf+=" "
+      else
+        buf+=s[i..i+len-1]
+      end
+      used+=1 i+=len
+      if used==limit && i<size(s)
+        if size(lines)==n-1
+          lines.push(buf+"…")
+          return lines
+        end
+        if br>0 && string.byte(s[i])>32
+          i-=size(buf)-br-1
+          buf=buf[0..br-1]
+        end
+        lines.push(buf)
+        buf="" used=0 br=-1
+      end
+    end
+    if size(buf)>0 lines.push(buf) end
+    return lines
+  end
+  def clockface(y,k,c)
+    var s=hour()<0 ? "--:--" : string.format("%02d:%02d",hour(),minute())
+    var x=(64-17*k)/2
+    for i:0..4
+      if i==2
+        for j:[1,3]
+          rect_fill(x-1,y+j*k-1,k+2,k+2,0x101923)
+          rect_fill(x,y+j*k,k,k,c)
+        end
+        x+=k*2
+      else
+        var m={"0":31599,"1":11415,"2":29671,"3":29647,"4":23497,"5":31183,
+               "6":31215,"7":29257,"8":31727,"9":31695,"-":448}.find(s[i],0)
+        for pad:[1,0]
+          for j:0..14
+            if m & (16384>>j)
+              rect_fill(x+j%3*k-pad,y+j/3*k-pad,k+2*pad,k+2*pad,pad ? 0x101923 : c)
+            end
+          end
+        end
+        x+=4*k
+      end
+    end
+  end
+
+
+  var lines,kind,stamp,delta,at,idx,query,best,label,rank,ok
+  def init()
+    self.connect("calendar","calendar")
+  end
+  def loop()
+    if self.next<0 || now_ms()<self.next || hour()<0 return end
+    self.next=now_ms()+45000
+    self.idx=0 self.ok=false self.rank=9 self.best=0
+    var date=string.format("%04d-%02d-%02dT",year(),month(),day())
+    var off=self.offset()/60
+    var zone=off<0 ? "-" : "%2B"
+    if off<0 off=-off end
+    zone+=string.format("%02d:%02d",off/60,off%60)
+    self.query="?start="+date+"00:00:00"+zone+"&end="+date+"23:59:59"+zone
+    self.fetch()
+  end
+  def fetch()
+    var id=self.ids[self.idx]
+    http.get(self.url+"/api/calendars/"+id+self.query,/b,s->self.read(b,s),self.options())
+  end
+  def read(b,s)
+    var events=s==200 && b ? json.load(b) : nil
+    if isinstance(events,list)
+      self.ok=true
+      var now=self.seconds()
+      for ev:events
+        if !isinstance(ev,map) continue end
+        var a=ev.find("start")
+        var z=ev.find("end")
+        if !isinstance(a,map) || !isinstance(z,map) continue end
+        var rank=2
+        var start=0
+        if !a.find("date")
+          start=self.localSec(a.find("dateTime"))
+          var finish=self.localSec(z.find("dateTime"))
+          if start==nil || finish==nil || finish<=now || start>=86400 continue end
+          rank=start>=now ? 0 : 1
+        end
+        if rank<self.rank || (rank==self.rank && start<self.best)
+          self.rank=rank self.best=start
+          self.label=ev.find("summary")
+          if type(self.label)!="string" || !size(self.label) self.label="Untitled" end
+        end
+      end
+    end
+    self.idx+=1
+    if self.idx<size(self.ids) self.fetch() return end
+    self.next=now_ms()+30000
+    if !self.ok self.status=self.failed(s) return end
+    self.status="" self.at="" self.kind=""
+    self.lines=["No more","events today"]
+    if self.rank>2 return end
+    self.lines=self.wrap(self.label,10,3)
+    self.kind=["next","ongoing","all_day"][self.rank]
+    self.delta=self.best-self.seconds()
+    self.stamp=now_ms()
+    if self.rank<2
+      var start=(self.best+86400)%86400
+      self.at=string.format("%02d:%02d",start/3600,start/60%60)
+    end
+  end
+  def draw()
+    clear(0x101923)
+    rect_fill(0,0,64,28,0x172535)
+    self.clockface(4,2,0xecf6ff)
+    var date=hour()<0 ? "--.--.----" : string.format("%02d.%02d.%04d",day(),month(),year())
+    text((64-text_ink_width(date))/2,24,date,0x9ab5ca)
+    var ready=self.status==""
+    var lines=ready ? self.lines : [self.status]
+    var y=37
+    for s:lines
+      text(3,y,s,ready ? 0xecf6ff : 0x9ab5ca)
+      y+=8
+      if y>=56 break end
+    end
+    if !ready || self.kind=="" return end
+    var c=0x79e4c4
+    var detail=self.kind=="all_day" ? "All day" : "Happening"
+    if self.kind=="next"
+      var t=max(0,self.delta-(now_ms()-self.stamp)/1000)
+      if t<3600 c=0xff808b end
+      if t<60 detail=t>0 ? "<1m" : "Now"
+      elif t<3600 detail=str(t/60)+"m"
+      else detail=string.format("%dh %02dm",t/3600,t/60%60) end
+    end
+    text(3,62,detail,c)
+    var x=61-text_ink_width(self.at)
+    if x>=6+text_width(detail) text(x,62,self.at,0x9ab5ca) end
+  end
+end
+
+return Today()

@@ -1,0 +1,92 @@
+# @name Pomodoro
+# @display 64x64
+# @author Drun555
+# @version 1.0.0
+# @desc PAPG / Select to start or pause. Right resets.
+# @ondemand
+# @config work number "Work" min=1 max=99 default=25 unit=min
+# @config rest number "Break" min=1 max=99 default=5 unit=min
+
+import string
+
+class Pomodoro
+
+  var work,rest,focus,remaining,total,running,stamp,flash,paused
+  def init()
+    self.work=clamp(int(store.get("work",25)),1,99)*60000
+    self.rest=clamp(int(store.get("rest",5)),1,99)*60000
+    self.reset()
+  end
+  def reset()
+    self.focus=true self.running=false self.paused=false
+    self.total=self.work self.remaining=self.work self.flash=-2000
+  end
+  def tick()
+    if !self.running return end
+    var t=now_ms()
+    self.remaining-=(t-self.stamp)%(self.work+self.rest)
+    self.stamp=t
+    while self.remaining<=0
+      self.focus=!self.focus
+      self.total=self.focus ? self.work : self.rest
+      self.remaining+=self.total
+      self.flash=t
+    end
+  end
+  def on_button_event(b,e)
+    if e=="release"
+      self.tick()
+      if b=="select"
+        self.running=!self.running self.paused=!self.running
+        self.stamp=now_ms()
+      else self.reset() end
+      self.flash=now_ms()
+    end
+    return true
+  end
+
+  # 3x5 pixel lettering, centred on (cx,cy).
+  def label(cx,cy,s,k,c)
+    var x = cx-((size(s)*4-1)*k)/2
+    for i:0..size(s)-1
+      var m = {"0":31599,"1":11415,"2":29671,"3":29647,"4":23497,"5":31183,
+               "6":31215,"7":29257,"8":31727,"9":31695,":":1040,
+               "B":27566,"U":23407,"S":31183,"Y":23186,"R":27565,"E":31207,
+               "T":29842,"P":31716,"A":23533}.find(s[i],0)
+      for j:0..14
+        if m & (16384>>j) rect_fill(x+j%3*k,cy-5*k/2+j/3*k,k,k,c) end
+      end
+      x+=k*4
+    end
+  end
+
+  def draw()
+    self.tick()
+    clear(0x08090b)
+    var accent=self.focus ? 0xd02e49 : 0x167655
+    var dim=self.focus ? 0x471423 : 0x153b31
+    var age=now_ms()-self.flash
+    rect_fill(2,2,60,27,self.paused ? dim : accent)
+    if age>=0 && age<650
+      if self.paused
+        rect_fill(27,10,3,11,0xfff4ec) rect_fill(34,10,3,11,0xfff4ec)
+      elif self.running
+        for i:0..6 line(29+i,9+i,29+i,21-i,0xfff4ec) end
+      else
+        var k=60*age/650
+        rect_fill(32-k/2,2,k,27,dim)
+      end
+    else
+      var s=self.paused ? "PAUSE" : (self.focus ? "BUSY" : "REST")
+      self.label(34,17,s,3,dim) self.label(32,15,s,3,0xfff4ec)
+    end
+    var t=(self.remaining+999)/1000
+    var s=string.format("%02d:%02d",t/60,t%60)
+    self.label(33,46,s,3,0x402933) self.label(32,45,s,3,0xfff4ec)
+    for i:0..59
+      if i%8!=7 rect_fill(2+i,61,1,2,i<60*self.remaining/self.total ? accent : dim) end
+    end
+  end
+end
+
+return Pomodoro()

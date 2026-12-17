@@ -1,0 +1,167 @@
+# @name Horizon
+# @display 64x64
+# @desc Glide between sweeping, sunlit slopes. Cycle and Random change every four minutes.
+# @version 2.2.0
+# @config theme select "Landscape" default=cycle options=cycle,sonoma,ventura,monterey,Random
+# @config speed slider "Flight speed" min=20 max=200 default=100 unit=%
+
+import math
+
+class Horizon
+  var palettes,fixed,speed,ramp,shade,randomMode,stage,origin
+  var last,travel
+  def init()
+    self.last=-1 self.travel=0
+    self.speed=clamp(int(num(store.get("speed",100),100)),20,200)
+    var mode=store.get("theme","cycle")
+    self.fixed=["sonoma","ventura","monterey"].find(mode)
+    self.randomMode=mode=="Random" self.stage=-1
+    self.ramp=[] self.shade=-1 self.origin=now_ms()
+    for i:0..159 self.ramp.push(0) end
+    # Sky to horizon, then progressively closer folds of the terrain.
+    self.palettes=[
+      [0x193b94,0x596cbd,0xec8592,0xff8167,0xffca77,
+       0xffca77,0xe68c47,0x95983c,0x487229,0x237141,0x0d5255,
+       0x0b3845,0x065536,0x238735,0x7bb423,0xcdde33,0x9ac933,0x399737,0x096544,0x034139,0x022531],
+      [0xf74c14,0xff8927,0xffb837,0xffdc5d,0xffee93,
+       0xffee93,0xffd35a,0xffa52f,0xff721a,0xf14c10,0xb51b0e,
+       0x9b0a32,0xdd2144,0xff4821,0xff8330,0xffaa38,0xff6419,0xed2714,0xac0c30,0x740434,0x450636],
+      [0x351694,0x843dea,0xf067cb,0xff99c7,0xffcdce,
+       0xffcdce,0xff8cbb,0xff509e,0xe62aae,0xc114bf,0x7c0eb2,
+       0x5007ad,0x320588,0x4023cf,0x5c46fa,0x807bff,0x5246e4,0x2a20ae,0x191281,0x090954,0x050731],
+      [0x142063,0x1265ab,0x26abda,0x76e1ed,0xe3ffd2,
+       0xe3ffd2,0x7be6d2,0x2ccebb,0x1397bf,0x1072a2,0x093777,
+       0x092268,0x132f94,0x007dc0,0x09a5c1,0x0ae4ae,0x00b295,0x046276,0x03305c,0x091340,0x091030]]
+    if self.randomMode self.palettes=[self.landscape(),self.landscape()] self.stage=0 end
+    self.paint(0)
+  end
+
+  # Vary hue and direction around the colour wheel. Keep the distant
+  # haze luminous, with a second illuminated ridge above a deep foreground.
+  def landscape()
+    var h=math.rand()%360
+    var dir=(math.rand()%2) ? 1 : -1
+    var sky=h+dir*(35+math.rand()%68)
+    var valley=h-dir*(35+math.rand()%80)
+    var close=valley-dir*(36+math.rand()%75)
+    var out=[]
+    var sat=[80,69,55,42,30,30,49,65,78,87,93,96,95,89,80,62,70,83,91,92,96]
+    var val=[65,83,95,100,100,100,100,97,87,72,53,37,48,70,90,100,93,77,57,38,20]
+    for j:0..20
+      var hue=h
+      if j<4 hue=h+(sky-h)*(4-j)/4
+      elif j>5 && j<=11 hue=h+(valley-h)*(j-5)/6
+      elif j>11 hue=valley+(close-valley)*(j-11)/9 end
+      out.push(hsv((hue+720)%360,sat[j],val[j]))
+    end
+    return out
+  end
+  # RGB lanes have space for seven bits of interpolation.
+  def mix(a,b,k)
+    var j=128-k
+    return ((((a&0xff00ff)*j+(b&0xff00ff)*k)>>7)&0xff00ff) | ((((a&0xff00)*j+(b&0xff00)*k)>>7)&0xff00)
+  end
+
+  # Four wall-clock minutes per palette, including a one-minute eased fade.
+  def paint(t)
+    var i=self.fixed var k=0
+    if i==nil
+      var step=t/240000
+      if self.randomMode
+        if self.stage!=step
+          self.stage=step
+          self.palettes[0]=self.palettes[1]
+          self.palettes[1]=self.landscape()
+          self.shade=-1
+        end
+        i=0
+      else
+        i=step%4
+      end
+      var f=max(0,t%240000-180000)/60000.0
+      k=int(128*f*f*(3-2*f)+0.5)
+    end
+    if self.shade==i*129+k return end
+    self.shade=i*129+k
+    var a=self.palettes[i] var b=self.palettes[(i+1)%4]
+    var start=self.mix(a[0],b[0],k)
+    for j:0..19
+      var stop=self.mix(a[j+1],b[j+1],k)
+      for q:0..7 self.ramp[j*8+q]=self.mix(start,stop,q*16) end
+      start=stop
+    end
+  end
+
+  def on_show()
+    # Resume the camera where it left off, keeping the colour timer running.
+    self.last=-1
+  end
+
+  def draw()
+    var t=now_ms()-self.origin
+    self.paint(t)
+    # 628 passes make a full loop, even across a long idle session.
+    # Bound the phase to keep subpixel precision in single-precision Berry.
+    if self.last>=0
+      self.travel=(self.travel+clamp(t-self.last,0,350)*self.speed)%(628*960000)
+    end
+    self.last=t
+    var u=37+self.travel/960000.0
+    var step=int(u)
+    var p=self.ramp
+    var wave=math.sin
+    var rad=6.28318530718/628
+    var camera=u*rad
+    var aim=32+13*wave(camera*94)+6*wave(camera*173)
+    var alt=22+6*wave(camera*73)
+    var tilt=0.16*wave(camera*107)
+    var scale=2.2*math.pow(2.0,u-step)
+    var pen=line
+    var root=math.sqrt
+    for y:-6..70
+      pen(0,y-6,63,y+6,p[clamp(int(32+(y-alt)*1.24),0,100)])
+    end
+
+    # A pass keeps its shape as it approaches. Its projected size doubles
+    # every 9.6 s at 100%, then its centre drifts outside the display.
+    for i:0..5
+      var id=step-i
+      var phase=id*rad
+      var bend=wave(phase*172)
+      var s=scale-2.2
+      var side=(id%2==0) ? 1 : -1
+      var peak=aim+side*s*(1.30+0.63*bend+0.03*s)
+      var width=s*(4.12+1.79*wave(phase*99))
+      var top=alt+s*(0.36+0.93*wave(phase*235)+side*tilt)
+      var h=i+u-step
+      var shade=34+h*11+1.63*h*h+9*wave(phase*195)
+      var grad=(39+12*bend)/(s+53)
+
+      # Sweep along diagonals q = y + side*x. The two roots give the
+      # visible chord of the rounded crest. Bend its midpoint with depth.
+      # One native line colours the entire chord, with no pixel loop.
+      var mid=peak-side*width*0.5
+      var start=top+side*peak-0.25*width
+      var sweep=side*(0.15+0.17*wave(phase*135))
+      var curl=side*0.69*wave(phase*87)
+      # Bring new peaks up from behind the foreground.
+      if h<1 start+=125*(1-h)*(1-h)*(1-h) end
+      var q=max(side>0 ? 0 : -63,int(start+128)-127)
+      var lim=side>0 ? 126 : 63
+      while q<=lim
+        var dy=q-start
+        var half=root(width*dy+0.095*dy*dy)
+        var center=mid+dy*(sweep*dy+curl*s)/(dy+s)
+        var a=int(center-half)
+        var b=int(center+half)
+        if b>=0 && a<=63
+          var ink=shade+dy*grad
+          pen(a,q-side*a,b,q-side*b,p[clamp(int(ink),32,159)])
+        end
+        q+=1
+      end
+      scale*=2
+    end
+  end
+end
+return Horizon()

@@ -1,0 +1,174 @@
+# @name NowPlaying
+# @display 64x64
+# @author Drun555
+# @version 1.2.0
+# @desc PAPG / Home Assistant artwork, track and playback progress.
+# @config player text "Media players, comma-separated" hint="media_player.living_room"
+# @config url text "Home Assistant URL" default="https://ha.drun.space"
+# @config token text "Long-lived access token" maxlen=512 help="Stored in plain text by AWTRIX. Use a dedicated account."
+
+import json
+import string
+import math
+
+class NowPlaying
+
+  var url,token,next,status,ids
+  def connect(key,domain)
+    self.url=store.get("url","https://ha.drun.space")
+    self.token=store.get("token","")
+    self.next=0 self.ids=[]
+    if size(self.url)>0 && self.url[-1]=="/" self.url=self.url[0..-2] end
+    for v:string.split(store.get(key,""),",")
+      var id=string.replace(v," ","")
+      if string.find(id,domain+".")!=0 || size(id)<=size(domain)+1 continue end
+      var ok=true
+      for i:size(domain)+1..size(id)-1
+        if string.find("abcdefghijklmnopqrstuvwxyz0123456789_",id[i])<0 ok=false break end
+      end
+      if ok && self.ids.find(id)==nil self.ids.push(id) end
+      if size(self.ids)==8 break end
+    end
+    self.status="Loading"
+    if size(self.ids)==0 self.status="Set entity" end
+    if !size(self.token) self.status="Set token" end
+    if string.find(self.url,"https://")!=0 self.status="HTTPS only" end
+    if self.status!="Loading" self.next=-1 end
+  end
+  def options()
+    return {"headers":{"Authorization":"Bearer "+self.token,"Content-Type":"application/json",
+                       "Accept":"application/json"},"cap":24576,"timeout":9}
+  end
+  def failed(s)
+    if s==401 || s==403 return "Check token" end
+    if s==404 return "Bad entity" end
+    if s==0 return "Offline" end
+    return s==200 ? "Bad reply" : "HTTP "+str(s)
+  end
+  # Seconds relative to local midnight. Convert ISO timestamps with a
+  # Z or an explicit offset, including events that cross a date boundary.
+  def days(y,m,d)
+    if m<3 y-=1 m+=12 end
+    return y*365+y/4-y/100+y/400+(153*(m-3)+2)/5+d
+  end
+  def seconds()
+    return hour()*3600+minute()*60+second()
+  end
+  def offset()
+    var off=self.seconds()-epoch_ms()/1000%86400
+    if off>50400 off-=86400 elif off< -43200 off+=86400 end
+    return off
+  end
+  def localSec(s)
+    if type(s)!="string" || size(s)<16 return nil end
+    var date=self.days(int(s[0..3]),int(s[5..6]),int(s[8..9]))
+    var t=(date-self.days(year(),month(),day()))*86400
+    t+=int(s[11..12])*3600+int(s[14..15])*60
+    if size(s)>=19 t+=int(s[17..18]) end
+    if s[-1]=="Z"
+      t+=self.offset()
+    elif s[-6]=="+" || s[-6]=="-"
+      var shift=int(s[-5..-4])*3600+int(s[-2..-1])*60
+      t+=self.offset()-(s[-6]=="+" ? shift : -shift)
+    end
+    return t
+  end
+
+  var song,art,stamp,start,pos,duration,playing,idx,best,rank,found
+  def init()
+    self.connect("player","media_player")
+    self.song="" self.art="" self.start=0
+  end
+  def loop()
+    if self.next<0 || now_ms()<self.next return end
+    self.next=now_ms()+45000
+    self.idx=0 self.rank=0 self.best=nil self.found=false
+    self.fetch()
+  end
+  def fetch()
+    http.get(self.url+"/api/states/"+self.ids[self.idx],/b,s->self.read(b,s),self.options())
+  end
+  def read(b,s)
+    var d=s==200 && b ? json.load(b) : nil
+    if isinstance(d,map)
+      self.found=true
+      var a=d.find("attributes")
+      var state=d.find("state")
+      if isinstance(a,map) && state!="unavailable" && state!="unknown"
+        var r=state=="playing" ? 4 : (state=="paused" ? 3 : (a.find("media_title") ? 2 : 1))
+        if r>self.rank self.rank=r self.best=a end
+      end
+    end
+    self.idx+=1
+    if self.rank<4 && self.idx<size(self.ids) self.fetch() return end
+    self.next=now_ms()+5000
+    if !self.best
+      self.status=self.found ? "Unavailable" : self.failed(s)
+      return
+    end
+    var a=self.best
+    var name=""
+    for field:["media_artist","media_title"]
+      var v=a.find(field)
+      if type(v)=="string" && size(v)
+        if size(name)>0 name+=" - " end
+        name+=v
+      end
+    end
+    if !size(name) name="Nothing playing" end
+    if name!=self.song self.start=now_ms() end
+    self.song=name
+    self.pos=num(a.find("media_position"),0)
+    self.duration=num(a.find("media_duration"),0)
+    self.playing=self.rank==4
+    self.stamp=now_ms()
+    if self.playing && hour()>=0
+      var updated=self.localSec(a.find("media_position_updated_at"))
+      if updated!=nil self.pos+=max(0,self.seconds()-updated) end
+    end
+    # Fetch signed artwork directly from the configured HA origin. The fragment
+    # changes the cache key when the player reuses a URL across tracks.
+    self.art=""
+    for key:["b64_artwork","entity_picture","media_image_url"]
+      var image=a.find(key)
+      if type(image)!="string" continue end
+      if string.find(image,"R0lGOD")==0 image="data:image/gif;base64,"+image end
+      if string.find(image,"data:image/gif;base64,")==0 self.art=image break end
+      if string.find(image,"/api/media_player_proxy/")==0
+        self.art=self.url+image+"#"+str(self.start)
+        break
+      end
+    end
+    self.status=""
+  end
+  def draw()
+    clear(0x151323)
+    var ready=self.status==""
+    if !ready || !size(self.art) || !icon(self.art,0,0)
+      circle_fill(32,27,23,0x28263a)
+      for r:[21,18,15,12] circle(32,27,r,0x38334a) end
+      circle_fill(32,27,9,0xf9dfae)
+      circle_fill(32,27,2,0x151323)
+      if ready && self.playing
+        var a=now_ms()/650.0
+        circle_fill(32+int(math.cos(a)*6),27+int(math.sin(a)*6),1,0xb67850)
+      end
+    end
+    rect_fill(0,54,64,9,0)
+    var s=ready ? self.song : self.status
+    var w=text_ink_width(s)
+    if w<=64 text((64-w)/2,61,s,0xf8faff)
+    else
+      var x=-max(0,(now_ms()-self.start)/55%(w+34)-16)
+      text(x,61,s,0xf8faff)
+      if x+w+18<64 text(x+w+18,61,s,0xf8faff) end
+    end
+    rect_fill(0,63,64,1,0x28263a)
+    if ready && self.duration>0
+      var t=self.pos+(self.playing ? (now_ms()-self.stamp)/1000.0 : 0)
+      rect_fill(0,63,clamp(int(64*t/self.duration),0,64),1,0xf9dfae)
+    end
+  end
+end
+
+return NowPlaying()

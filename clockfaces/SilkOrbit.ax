@@ -1,0 +1,88 @@
+# @name SilkOrbit
+# @display 64x64
+# @desc Three iridescent silk ribbons weave a shifting knot of light.
+# @version 1.0.0
+# @config speed slider "Animation speed" min=40 max=200 default=100 unit=%
+
+import math
+
+class SilkOrbit
+  var wave, silk, shade, glint, speed
+
+  def init()
+    self.speed = int(num(store.get("speed",100),100))
+    self.wave = []
+    self.silk = []
+    self.shade = []
+    self.glint = []
+    var dye = [0x4313CB,0x1265FF,0x08F7EA,0x6061FF,0xA120EC,0xFF237F,0xFFAC50,0xF31CB2,0x4313CB]
+    for i: 0..255
+      self.wave.push(int(128*math.sin(i*0.024543693)))
+      var c = dye[i>>5]
+      var d = dye[(i>>5)+1]
+      var k = i&31
+      var j = 32-k
+      var r = ((c>>16)*j+(d>>16)*k)>>5
+      var g = (((c>>8)&255)*j+((d>>8)&255)*k)>>5
+      var b = ((c&255)*j+(d&255)*k)>>5
+      self.silk.push(rgb(r,g,b))
+      self.shade.push(rgb(r/3,g/4,b/2))
+      self.glint.push(rgb((r+255)/2,(g+255)/2,(b+255)/2))
+    end
+  end
+
+  def draw()
+    var t = (now_ms()&0x7FFFFF)*self.speed/100
+    var w = self.wave
+    var silk = self.silk
+    var shade = self.shade
+    var glint = self.glint
+    var turn = t/39
+    var drift = t/55
+    var spin = t/24
+    var roll = t/19
+    clear(0x01000D)
+    circle_fill(32,32,31,0x04011A)
+    circle_fill(32,32,26,0x080323)
+    circle_fill(32,32,21,0x0C0431)
+    circle_fill(32,32,16,0x080323)
+    circle_fill(32,32,11,0x04011A)
+    circle_fill(32,32,6,0x01000D)
+    # Three nested ribbons sweep through a common orbit.
+    var phase = (w[turn&255]*3)>>4
+    for j: 0..2
+      var a = 0
+      var x = 0
+      var y = 0
+      var k = j*85
+      while a <= 256
+        var twist = w[(3*a+turn+k)&255]
+        var radius = 19+((twist*7)>>7)+(w[(a*2-drift)&255]>>6)
+        var u = a + ((w[(3*a+spin+k)&255]*phase)>>7)
+        var xx = 32+((radius*w[(u+64)&255])>>7)
+        var yy = 32+((radius*w[u&255])>>7)
+        if a != 0
+          var tone = (roll+k+(twist>>2)+(w[(a+turn)&255]>>3))&255
+          var c = silk[tone]
+          var d = shade[tone]
+          line(x-1,y+1,xx-1,yy+1,d)
+          line(x,y+2,xx,yy+2,d)
+          line(x,y+1,xx,yy+1,c)
+          line(x+1,y,xx+1,yy,c)
+          line(x-1,y,xx-1,yy,c)
+          line(x,y,xx,yy,glint[tone])
+        end
+        x = xx
+        y = yy
+        a += 8
+      end
+      a = (k+spin*2)&255
+      var r = 30+(w[(k+drift)&255]>>7)
+      x = 32+((r*w[(a+64)&255])>>7)
+      y = 32+((r*w[a])>>7)
+      circle_fill(x,y,1,silk[(k+roll)&255])
+      pixel(x,y,0xFFFFFF)
+    end
+  end
+end
+return SilkOrbit()

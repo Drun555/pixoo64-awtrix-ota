@@ -1,0 +1,107 @@
+# @name EmberFire
+# @display 64x64
+# @desc Rising flames, curling gusts and drifting embers for Pixoo 64.
+# @version 1.0.0
+# @config speed slider "Speed" min=30 max=180 default=100 unit=%
+# @config flame slider "Flame height" min=45 max=120 default=100 unit=%
+# @config wind slider "Wind" min=0 max=100 default=42
+# @config sparks slider "Sparks" min=0 max=40 default=20
+# @config palette select "Palette" default=fire options=fire,ice,plasma
+#
+# Inspired by WLED's PS Fire (Damian Schneider) and Firenoise (Andrew Tuline).
+# Original Berry implementation. Each plume samples a rising stream of heat,
+# with a shared wind field, a cooler outer envelope and separate hot sparks.
+
+import math
+
+class EmberFire
+  var speed, flame, wind, sparks, wave, heat, phase, last, source
+
+  def init()
+    self.speed = int(num(store.get("speed",100),100))
+    self.flame = int(num(store.get("flame",100),100))
+    self.wind = int(num(store.get("wind",42),42))
+    self.sparks = int(num(store.get("sparks",20),20))
+    self.last = -1
+    self.phase = 0
+    var colors = [0x020004,0x31000B,0x9C0704,0xEA1700,0xFF4300,0xFF8700,0xFFCB19,0xFFF268,0xFFFFCF]
+    var pal = store.get("palette","fire")
+    if pal == "ice"
+      colors = [0x010212,0x090D45,0x251A91,0x1234D9,0x0076FF,0x04BBFF,0x17F5FD,0x97FFFA,0xFFFFFF]
+    elif pal == "plasma"
+      colors = [0x040010,0x1B003F,0x570694,0x9D06C7,0xF0179A,0xFF3757,0xFF914D,0xFFDC97,0xFFFDE9]
+    end
+    self.source = [0,0,0,0,0,0,0,0]
+    self.wave = []
+    self.heat = []
+    for i: 0..255
+      self.wave.push(int(127*math.sin(i*0.024543693)))
+      var c = colors[i>>5]
+      var d = colors[(i>>5)+1]
+      var k = i&31
+      var j = 32-k
+      self.heat.push(rgb(((c>>16)*j+(d>>16)*k)>>5,
+                         (((c>>8)&255)*j+((d>>8)&255)*k)>>5,
+                         ((c&255)*j+(d&255)*k)>>5))
+    end
+  end
+
+  def draw()
+    var ms = now_ms()
+    var dt = ms-self.last
+    if dt < 0 || dt > 120 dt = 32 end
+    self.last = ms
+    self.phase = (self.phase+dt*self.speed)&0x3FFFFFFF
+    var t = self.phase/100
+    var w = self.wave
+    var p = self.heat
+    var flow = t/5
+    var drift = t/12
+    var wind = self.wind
+    var heightScale = self.flame
+    # Backlight at the foot of the fire.
+    clear(p[0])
+    for y: 0..31
+      rect_fill(0,62-y*heightScale/50,64,3,p[((32-y)*(32-y))>>3])
+    end
+    # Paint the oldest (coolest) particles first, youngest ones last.
+    var source = self.source
+    for i: 0..7
+      source[i] = 212+(w[(i*181+t/17)&255]>>2)+(w[(i*101+t/8)&255]>>3)
+    end
+    var h = 58
+    while h >= 0
+      var y = 64-h*heightScale/100
+      var gust = ((w[(drift-h*4)&255]+(w[(t/7-h*10)&255]>>1))*h*wind)>>16
+      var z = flow-h*10
+      var a = 0
+      while a < 8
+        var f = z+a*97
+        var e = source[a]-h*5+((w[(f>>1)&255]*3)>>3)+(w[(f+a*13)&255]>>2)
+        if e > 0
+          var x = 1+a*9+gust+((w[(a*57+(z>>1))&255]*(h+28))>>10)
+          var r = 1+e/31
+          if e > 255 e = 255 end
+          circle_fill(x,y,r,p[e])
+        end
+        a += 1
+      end
+      h -= 2
+    end
+
+    # Sparks travel faster than the plume and cool as they rise.
+    var i = 0
+    while i < self.sparks
+      var v = t/(11+i%6)+i*23+i*i*4
+      var h0 = v&63
+      var x = ((i*41+(v>>6)*19)&63)+(w[(v*5+i*27)&255]>>5)+((w[(drift-h0*4)&255]*h0*wind)>>16)
+      var hot = 255-h0*2-((i*37)&63)
+      if h0 > 20
+        pixel(x,63-h0,p[hot])
+        pixel(x,64-h0,p[hot>>1])
+      end
+      i += 1
+    end
+  end
+end
+return EmberFire()

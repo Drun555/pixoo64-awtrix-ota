@@ -1,0 +1,65 @@
+# @name RunningTRex
+# @display 64x64
+# @author Drun555
+# @version 1.0.0
+# @desc PAPG / Running T-Rex. Nine frames per second.
+
+
+
+class RunningTRex
+
+  var legs
+  def init()
+    self.legs = [[[10,14,4,5],[8,18,4,4],[7,21,5,2]],
+                 [[11,14,4,6],[13,18,4,3],[15,20,4,2]],
+                 [[12,14,4,4],[16,17,3,4],[17,21,5,2]],
+                 [[11,14,4,5],[10,18,4,3],[10,20,5,2]]]
+  end
+  def draw()
+    var f = now_ms()/111
+    clear(0xffffff)
+    line(0,48,63,48,0)
+    for i:1..2
+      var x = (100+i*43-f/5%100)%100-12
+      var y = 48*(i+1)/9
+      rect_fill(x,y,4,1,0)
+      rect_fill(x+4,y-1,6,1,0)
+      rect_fill(x+10,y,3,1,0)
+    end
+    for i:1..9
+      rect_fill((72+i*23-3*f%72)%72-4,50+i*3%14,i%3+1,1,0)
+    end
+    for j:0..1
+      for r:self.legs[(f+j*2)%4]
+        rect_fill(13+j*3+r[0],25+r[1],r[2],r[3],0)
+      end
+    end
+    var y = 25+[0,1,0,-1][f%4]
+    rect_fill(13,y+9,2,2,0)
+    rect_fill(14,y+10,4,2,0)
+    rect_fill(17,y+11,5,3,0)
+    rect_fill(20,y+11,7,4,0)
+    rect_fill(22,y+9,11,7,0)
+    rect_fill(24,y+15,7,3,0)
+    rect_fill(27,y+7,8,8,0)
+    rect_fill(29,y+5,7,7,0)
+    rect_fill(31,y+2,8,2,0)
+    rect_fill(30,y+3,11,5,0)
+    rect_fill(38,y+4,5,4,0)
+    rect_fill(32,y+8,4,2,0)
+    rect_fill(34,y+10,8,1,0)
+    rect_fill(34,y+9,7,1,0xffffff)
+    rect_fill(36,y+7,1,1,0xffffff)
+    rect_fill(41,y+7,1,1,0xffffff)
+    rect_fill(33,y+3,6,1,0xffffff)
+    rect_fill(27,y+9,3,1,0xffffff)
+    rect_fill(22,y+11,3,1,0xffffff)
+    rect_fill(36,y+5,1,1,0xffffff)
+    rect_fill(37,y+5,1,1,0)
+    rect_fill(41,y+5,1,1,0)
+    rect_fill(31,y+12,4,1,0)
+    rect_fill(34,y+13,3,1,0xffffff)
+  end
+end
+
+return RunningTRex()

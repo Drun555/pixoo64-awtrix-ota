@@ -1,0 +1,87 @@
+# @name Mystify
+# @display 64x64
+# @desc Interlaced curves of coloured light with long fading trails.
+# @version 1.0.0
+# @config speed slider "Motion speed" min=40 max=200 default=100 unit=%
+# @config trails slider "Trail length" min=3 max=12 default=7
+
+import math
+
+class Mystify
+  var w, colors, curves, head, last, speed, trails, clock, step
+
+  def init()
+    self.speed=clamp(int(num(store.get("speed",100),100)),40,200)
+    self.trails=clamp(int(num(store.get("trails",7),7)),3,12)
+    self.w=[] self.colors=[] self.curves=[]
+    self.last=-1 self.clock=2000 self.step=0 self.head=0
+    for i:0..255 self.w.push(int(256*math.sin(i*0.024543693))) end
+    for k:0..self.trails-1
+      var fade=[] var p=[]
+      var v=6+94*(k+1)*(k+1)/(self.trails*self.trails)
+      for j:0..95
+        fade.push(hsv(j*360/96,k==self.trails-1 ? 64 : 98,v))
+      end
+      self.colors.push(fade)
+      for j:0..1
+        var path=[]
+        for i:0..74 path.push(0) end
+        p.push(path)
+      end
+      self.curves.push(p)
+      self.plot(k,self.clock-(self.trails-1-k)*86)
+    end
+    self.head=self.trails-1
+  end
+
+  # Closed, smoothly deforming paths. Each axis has a different period.
+  def plot(index,t)
+    var w=self.w
+    for j:0..1
+      var path=self.curves[index][j]
+      var b=j*117
+      var ox=32+(w[(t/21+b)&255]>>5)
+      var oy=32+(w[(t/30+b+52)&255]>>5)
+      var a1=t/25+b var a2=t/14-b var a3=t/10+b
+      var a4=t/18-b var a5=t/13+b var a6=t/11-b
+      var hue=t/113+49*j
+      var k=0
+      for i:0..24
+        var u=i*256/24
+        var v=u*2 var z=u*3
+        path[k]=ox+((w[(u+a1)&255]*16+w[(v-a2)&255]*10+w[(z+a3)&255]*4)>>8)
+        path[k+1]=oy+((w[(u-a4)&255]*14+w[(v+a5)&255]*11+w[(z-a6)&255]*6)>>8)
+        path[k+2]=(hue+(w[(u-a2)&255]>>4))%96
+        k+=3
+      end
+    end
+  end
+
+  def draw()
+    var now=now_ms()
+    var dt=self.last<0 || now<self.last ? 0 : min(120,now-self.last)*self.speed/100
+    self.last=now self.clock+=dt self.step+=dt
+    # Reuse the last visible curve when the trail advances. A slow
+    # frame must not cause another round of catch-up plotting.
+    if self.step>=86
+      self.step=self.step%86
+      self.head=(self.head+1)%self.trails
+    end
+    self.plot(self.head,self.clock)
+    clear(0)
+    var n=self.trails
+    for k:0..n-1
+      var layer=self.curves[(self.head+k+1)%n]
+      var lut=self.colors[k]
+      for path:layer
+        var x=path[0] var y=path[1] var j=3
+        while j<75
+          var u=path[j] var v=path[j+1]
+          line(x,y,u,v,lut[path[j+2]])
+          x=u y=v j+=3
+        end
+      end
+    end
+  end
+end
+return Mystify()
