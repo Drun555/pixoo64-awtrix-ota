@@ -31,7 +31,7 @@ esptool -p COM5 --before no-reset --after no-reset --no-stub --connect-attempts 
 While esptool waits:
 - connect **IO0** to **GND**
 - power the Pixoo via USB-C
-- after one or two seconds, remove only the jumper.
+- after one or two seconds, remove only the jumper between **IO0** to **GND**.
 
 **Connected to ESP32** confirms download mode. Check for `Detected flash size: 8MB`. If stuck at `Connecting...`, press `Ctrl+C`, unplug both devices, check the wiring and retry.
 
