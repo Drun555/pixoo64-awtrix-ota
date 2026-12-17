@@ -8,7 +8,9 @@
 > [!WARNING]
 > Current AWTRIX firmware tested on 92 revision of Pixoo 64. If our server tells you about hardware revision mismatch, it will be extremely wise to abort. Remember: UART can make a backup of your system, and OTA can't.
 
-This repo contains a highly experimental tool to flash the custom firmware to your Pixoo 64. It was not tested by the author, you are literally a testing rabbit. I am, however, will be really glad if someone will try this.
+This repo contains a highly experimental tool to flash the custom firmware to your Pixoo 64. 
+
+**It was not tested by the author**, you are literally a testing rabbit. I am, however, will be really glad if someone will try this.
 Take a look at [flashing through UART](https://github.com/Drun555/pixoo64-awtrix-ota/blob/main/soldering/README.md) - it requires soldering, but it's safe. 
 
 ## Setup
