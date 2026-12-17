@@ -1,0 +1,7 @@
+work/
+__pycache__/
+# Артефакты сборки: локальный бинарник go build и вывод build.py
+awtrix-ota/awtrix-ota
+awtrix-ota/dist/
+# Дамп стоковой прошивки устройства — не публикуется
+stock_backup.bin

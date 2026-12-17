@@ -1,0 +1,43 @@
+name: release
+
+# Сборка и публикация релиза при пуше тега (v1.0.0, v1.1.0, ...).
+# Бинарники для шести платформ и SHA256SUMS.txt прикрепляются к Releases
+# без текстового описания.
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: awtrix-ota
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: awtrix-ota/go.mod
+          cache-dependency-path: awtrix-ota/go.sum
+
+      - name: Сборка архивов
+        run: python3 build.py
+
+      - name: Релиз
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            dist/awtrix-ota-linux-amd64.zip \
+            dist/awtrix-ota-linux-arm64.zip \
+            dist/awtrix-ota-macos-amd64.zip \
+            dist/awtrix-ota-macos-arm64.zip \
+            dist/awtrix-ota-windows-amd64.zip \
+            dist/awtrix-ota-windows-arm64.zip \
+            dist/SHA256SUMS.txt
