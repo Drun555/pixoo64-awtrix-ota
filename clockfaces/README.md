@@ -1,6 +1,6 @@
 ## AWTRIX 64x64 scripts
 
-Up to this day, there wasn't really AWTRIX devices that support 64x64, so there wasn't any "scripts". I made a few with GPT for myself (all but Aquarium, it was only adapted for 64*64). 
+Up to this day, there were no AWTRIX devices that support 64x64, so there were no "scripts" either. I made a few with GPT for myself (all but Aquarium, it was only adapted for 64*64). 
 
 Take a look at other ones at [Awtrix Hub](https://awtrix.de/scripts), they are awesome!
 
@@ -9,7 +9,7 @@ Take a look at other ones at [Awtrix Hub](https://awtrix.de/scripts), they are a
 | ![AnyTetris](AnyTetris_64x64.gif) | [AnyTetris](AnyTetris.ax) | A game of Tetris that plays itself |
 | ![EmberFire](EmberFire_64x64.gif) | [EmberFire](EmberFire.ax) | Dynamic, configurable flame and drifting embers. |
 | ![Horizon](Horizon_64x64.gif) | [Horizon](Horizon.ax) | macOS inspired abstract flight over rolling hills |
-| ![Makapix](Makapix_64x64.gif) | [Makapix](Makapix.ax) | Daily animations from Makapix Club |
+| ![Makapix](Makapix_64x64.gif) | [Makapix](Makapix.ax) | Daily animations from [Makapix Club](https://makapix.club/pulse) |
 | ![Mystify](Mystify_64x64.gif) | [Mystify](Mystify.ax) | Windows 7 screensaver |
 | ![NowPlaying](NowPlaying_64x64.gif) | [NowPlaying](NowPlaying.ax) | Home Assistant: Album art and the current track title |
 | ![Pipes](Pipes_64x64.gif) | [Pipes](Pipes.ax) | A growing maze of colorful pipes |
