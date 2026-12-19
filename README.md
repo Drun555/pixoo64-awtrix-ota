@@ -27,8 +27,6 @@ It [seems like](https://github.com/Drun555/pixoo64-awtrix-ota/issues/1) it's wor
    | `f.divoom-gz.com` | your computer IP |
    | `fin.divoom-gz.com` | your computer IP |
 
-   Point all five domains to the same IP. The Pixoo can use different servers depending on its region. US units may contact `appin.divoom-gz.com` and `appusa.divoom-gz.com` during startup. Leave `api.country.is` unchanged.
-
 3. Download [last release of the server](https://github.com/Drun555/pixoo64-awtrix-ota/releases/) and [AWTRIX-Pixoo64-c9bd259.bin](https://github.com/Drun555/pixoo64-awtrix-ota/blob/main/AWTRIX-Pixoo64-c9bd259.bin) from this repo, then place it next to the `awtrix-ota` executable.
 
 4. **Flush the DNS cache on your computer:**
@@ -44,8 +42,9 @@ It [seems like](https://github.com/Drun555/pixoo64-awtrix-ota/issues/1) it's wor
 
    Replace `192.168.X.X` with your computer's local IP. On Windows, run Terminal as administrator. On Linux or macOS you may need `sudo`.
 
-   The server needs three TCP ports available on that IP. Allow connections from your Pixoo to **80 (HTTP), 443 (HTTPS) and 1883 (MQTT)**. Some units use HTTPS for both initialization and firmware downloads. The server generates a temporary self-signed certificate at startup.
+   Tool occupies **80 (HTTP), 443 (HTTPS) and 1883 (MQTT)**.
 
-6. **Turn on your Pixoo 64.** Watch the server log for the update offer and a firmware download over HTTP or HTTPS. After the Pixoo reboots, check that AWTRIX starts, then remove the DNS redirects.
+6. **Turn on your Pixoo 64.** Watch the server log for the update offer and a firmware download over HTTP or HTTPS. 
+7. Join awtrixng-xxxxxx Wi-Fi network, open 192.168.4.1, enter your Wi-Fi details and select Save, then reboot. Congratulations!
 
-   In [one successful test on a US Pixoo 64 running stock firmware 92078](https://github.com/Drun555/pixoo64-awtrix-ota/issues/1#issuecomment-7874884508), the HTTPS download completed on the ninth attempt. If downloads keep restarting, try moving the Pixoo closer to the Wi-Fi access point.
+   In [one successful test](https://github.com/Drun555/pixoo64-awtrix-ota/issues/1#issuecomment-7874884508), the HTTPS download completed on the ninth attempt. If downloads keep restarting, try moving the Pixoo closer to the Wi-Fi access point.
