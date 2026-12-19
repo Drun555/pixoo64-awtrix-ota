@@ -1,6 +1,6 @@
 """Independent HTTP and MQTT loopback checks. No simulated OTA installation.
 
-Порты 80 и 1883 фиксированы, поэтому без root скрипт сам перезапускается в
+Порты 80, 443 и 1883 фиксированы, поэтому без root скрипт сам перезапускается в
 user+net namespace с поднятым loopback (unshare -rn). Запуск:
     python3 mqtt_smoke.py BIN FIRMWARE
 """

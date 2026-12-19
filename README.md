@@ -42,6 +42,10 @@ It [seems like](https://github.com/Drun555/pixoo64-awtrix-ota/issues/1) it's wor
    ./awtrix-ota --firmware ./AWTRIX-Pixoo64-c9bd259.bin --host-ip 192.168.X.X
    ```
 
-   Replace `192.168.X.X` with your computer IP. On a windows, start Terminal with an administrator. On Linux / macOS you might have to use sudo. This server occupies 80 and 1883 ports.
+   Replace `192.168.X.X` with your computer's local IP. On Windows, run Terminal as administrator. On Linux or macOS you may need `sudo`.
 
-6. **Turn on your Pixoo 64.** Watch the server log for the update offer and an HTTP GET for the firmware. After the Pixoo reboots, check that AWTRIX starts, then remove the DNS redirects.
+   The server needs three TCP ports available on that IP. Allow connections from your Pixoo to **80 (HTTP), 443 (HTTPS) and 1883 (MQTT)**. Some units use HTTPS for both initialization and firmware downloads. The server generates a temporary self-signed certificate at startup.
+
+6. **Turn on your Pixoo 64.** Watch the server log for the update offer and a firmware download over HTTP or HTTPS. After the Pixoo reboots, check that AWTRIX starts, then remove the DNS redirects.
+
+   In [one successful test on a US Pixoo 64 running stock firmware 92078](https://github.com/Drun555/pixoo64-awtrix-ota/issues/1#issuecomment-7874884508), the HTTPS download completed on the ninth attempt. If downloads keep restarting, try moving the Pixoo closer to the Wi-Fi access point.

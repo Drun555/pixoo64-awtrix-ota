@@ -462,7 +462,11 @@ func (h *deviceHook) sendUpdateOffer(deviceID, packetFlag json.RawMessage, trigg
 }
 
 func (h *deviceHook) sendUpdateOfferTo(topic string, deviceID, packetFlag json.RawMessage, trigger string) {
-	if h.server == nil || h.rel == nil {
+	if h.server != nil && h.rel == nil {
+		log.Printf("%s. Initialization only: update offer suppressed.", trigger)
+		return
+	}
+	if h.server == nil {
 		log.Printf("%s. Update offer not sent: the broker or release is not configured.", trigger)
 		return
 	}
@@ -493,7 +497,11 @@ func (h *deviceHook) sendUpdateOfferTo(topic string, deviceID, packetFlag json.R
 }
 
 func (h *deviceHook) sendPushUpdate(deviceID json.RawMessage, trigger string) {
-	if h.server == nil || h.rel == nil {
+	if h.server != nil && h.rel == nil {
+		log.Printf("%s. Initialization only: update offer suppressed.", trigger)
+		return
+	}
+	if h.server == nil {
 		log.Printf("%s. Push update not sent: the broker or release is not configured.", trigger)
 		return
 	}

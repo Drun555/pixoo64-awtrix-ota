@@ -23,7 +23,7 @@ import (
 const defaultManifest = "/divoom_update_info.json"
 
 // Фиксированные порты: рамка из ota_1 сама назначает порт 1883 для MQTT
-// (строки 8883 в образе нет), а HTTP-загрузка идёт по стандартному 80.
+// (строки 8883 в образе нет), а загрузка идёт по HTTP (80) или HTTPS (443).
 const (
 	httpPort = 80
 	mqttPort = 1883
@@ -43,6 +43,7 @@ type manifest struct {
 }
 
 type release struct {
+	httpsBlock             int
 	firmware               *image
 	version                func() int64
 	origin                 string
@@ -63,7 +64,7 @@ func newRelease(img *image, version func() int64, origin, manifestPath string) (
 	if manifestPath == filePath || len(origin+filePath) > 127 {
 		return nil, fmt.Errorf("path conflict or the file URL is too long")
 	}
-	return &release{img, version, origin, manifestPath, filePath}, nil
+	return &release{firmware: img, version: version, origin: origin, manifestPath: manifestPath, filePath: filePath, httpsBlock: defaultHTTPSBlock}, nil
 }
 
 // manifestJSON собирается при каждом запросе: версия может вырасти, когда
@@ -106,6 +107,9 @@ func (s *release) serve(w http.ResponseWriter, r *http.Request) bool {
 	w.WriteHeader(http.StatusOK)
 	n := 0
 	if r.Method == "GET" {
+		if r.URL.Path == s.filePath && r.TLS != nil {
+			return writeFirmwareHTTPS(w, payload, s.httpsBlock)
+		}
 		n, err = w.Write(payload)
 	}
 	if err != nil {
@@ -154,29 +158,42 @@ func run(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("awtrix-ota", flag.ContinueOnError)
 	flags.SetOutput(out)
 	firmware := flags.String("firmware", "", "path to the AWTRIX NG firmware file for Pixoo 64 (.bin)")
-	hostIP := flags.String("host-ip", "", "local IPv4 of this computer: HTTP on port 80 and a built-in MQTT broker on 1883; the address goes into the Device/InitV2 reply")
+	hostIP := flags.String("host-ip", "", "local IPv4 of this computer: HTTP 80, HTTPS 443 (self-signed) and MQTT 1883; the address goes into the Device/InitV2 reply")
 	mp := flags.String("path", defaultManifest, "HTTP path of the manifest")
-	deviceIP := flags.String("device-ip", "", "restrict HTTP and MQTT to a single device IPv4 address")
+	deviceIP := flags.String("device-ip", "", "restrict HTTP, HTTPS and MQTT to a single device IPv4 address")
+	httpsBlock := flags.Int("https-block", defaultHTTPSBlock, "HTTPS firmware write size in bytes (1024 to 16384, 0 for original buffering)")
+	tlsAuto := flags.Bool("tls-auto", false, "use Go TLS defaults without the TLS 1.2 AES-128-GCM preference")
+	initOnly := flags.Bool("init-only", false, "diagnose initialization without sending update offers or serving files")
 	check := flags.Bool("check", false, "verify the firmware file only, no network access")
 	flags.Usage = func() {
 		fmt.Fprintln(out, "awtrix-ota --firmware FILE --host-ip IPv4 [--device-ip IPv4] [--path /file.json]")
 		fmt.Fprintln(out, "awtrix-ota --firmware FILE --check")
+		fmt.Fprintln(out, "awtrix-ota --init-only --host-ip IPv4 [--device-ip IPv4]")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if flags.NArg() != 0 || *firmware == "" {
+	if *httpsBlock != 0 && (*httpsBlock < 1024 || *httpsBlock > 16384) {
+		return errors.New("--https-block must be 0 or between 1024 and 16384 bytes")
+	}
+	if flags.NArg() != 0 || ((*check || !*initOnly) && *firmware == "") {
 		flags.Usage()
-		return fmt.Errorf("the --firmware FILE parameter is required")
+		return fmt.Errorf("specify --firmware FILE or use --init-only")
 	}
-	img, err := readImage(*firmware)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(out, "AWTRIX NG · Pixoo 64 · %d bytes\nSHA-256  %s\n", len(img.data), img.sha256)
-	if *check {
-		return nil
+	var img *image
+	var err error
+	if !*initOnly || *check {
+		img, err = readImage(*firmware)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "AWTRIX NG · Pixoo 64 · %d bytes\nSHA-256  %s\n", len(img.data), img.sha256)
+		if *check {
+			return nil
+		}
+	} else {
+		fmt.Fprintln(out, "Initialization only: no update offers or file downloads.")
 	}
 	if *hostIP == "" {
 		flags.Usage()
@@ -202,9 +219,18 @@ func run(args []string, out io.Writer) error {
 	if *mp == initPath {
 		return fmt.Errorf("the path %s is already used for MQTT initialization", initPath)
 	}
-	rel, err := newRelease(img, version, "http://"+host.String(), *mp)
-	if err != nil {
-		return err
+	var rel *release
+	var manifestBody []byte
+	if !*initOnly {
+		rel, err = newRelease(img, version, "http://"+host.String(), *mp)
+		if err != nil {
+			return err
+		}
+		rel.httpsBlock = *httpsBlock
+		manifestBody, err = rel.manifestJSON()
+		if err != nil {
+			return err
+		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -218,6 +244,12 @@ func run(args []string, out io.Writer) error {
 	// (pending/closed) подключается к хуку сразу после старта брокера и до
 	// первого соединения рамки, поэтому вопрос не потеряется.
 	cli := &console{device: device, restrict: *deviceIP != "", rel: rel, discovery: &discovery{addr: host}, out: out, pending: make(chan chan bool, 1), closed: make(chan struct{})}
+	cli.tls.auto = *tlsAuto
+	web, err := openWeb(cli, host, httpPort, httpsPort)
+	if err != nil {
+		return err
+	}
+	defer web.close()
 	b, err := startBroker(ctx, brokerConfig{address: mqttAddress, device: dev}, rel, &reportedVersion)
 	if err != nil {
 		return err
@@ -225,29 +257,17 @@ func run(args []string, out io.Writer) error {
 	defer b.close()
 	cli.mqtt = b.hook
 	b.hook.ask = cli.askHardware
-	srv := &http.Server{Handler: cli, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second, WriteTimeout: 5 * time.Minute, MaxHeaderBytes: 16384}
-	httpListener, err := net.Listen("tcp4", httpAddress)
-	if err != nil {
-		return err
+	done := web.serve()
+	log.Printf("HTTPS firmware block=%d, tls-auto=%t", *httpsBlock, *tlsAuto)
+	fmt.Fprintf(out, "HTTP   %s | HTTPS %s (self-signed) | awtrix-ota %s\nPress Ctrl+C to stop\n", httpAddress, web.httpsLn.Addr(), buildVersion)
+	if rel != nil {
+		fmt.Fprintf(out, "Manifest  http://%s%s\n%s\n", host, *mp, manifestBody)
 	}
-	done := make(chan error, 1)
-	go func() { done <- srv.Serve(httpListener) }()
-	manifestBody, err := rel.manifestJSON()
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(out, "HTTP   %s\nPress Ctrl+C to stop\n", httpAddress)
-	fmt.Fprintf(out, "Manifest  http://%s%s\n%s\n", host, *mp, manifestBody)
 	fmt.Fprintf(out, "MQTT TCP %s | Pixoo %s\n%s\n", mqttAddress, deviceOrAll(device, *deviceIP), cli.commands())
 	if host.IsLoopback() {
 		fmt.Fprintln(out, "HTTP is reachable only on this computer. For Pixoo access, specify --host-ip with the local network interface address.")
 	}
 	go cli.run(os.Stdin, out, stop)
-	// После старта проверяем, разрешаются ли домена app.divoom-gz.com (иници-
-	// ализация и MQTT) и f.divoom-gz.com (скачивание прошивки) в адрес из
-	// --host-ip: запрос к DNS-серверу идёт напрямую, минуя кэши ОС, и при
-	// несовпадении печатается крупное предупреждение. Предупреждение уходит в
-	// stderr: stdout остаётся протоколом консоли и не смешивается с ним.
 	go checkUpdateDomain(ctx, os.Stderr, host, resolveUpdateDomain)
 	select {
 	case err := <-done:
@@ -257,7 +277,7 @@ func run(args []string, out io.Writer) error {
 		log.Print("Finishing active transfers. Press Ctrl+C again to interrupt them.")
 		drain, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
-		return srv.Shutdown(drain)
+		return web.shutdown(drain)
 	}
 }
 

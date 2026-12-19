@@ -34,6 +34,7 @@ for system in ("linux", "windows", "darwin"):
         package(name, [(binary, True), (Path("README.md"), False), (Path("THIRD_PARTY.txt"), False)])
 package("awtrix-ota-source", [(Path(p), False) for p in
         ("README.md", "THIRD_PARTY.txt", "go.mod", "go.sum", "main.go", "image.go",
+         "https.go", "https_test.go", "transfer.go", "transfer_test.go",
          "console.go", "mqtt.go", "discovery.go", "dns.go", "main_test.go", "mqtt_test.go",
          "discovery_test.go", "dns_test.go", "hw92_test.go", "discovery_smoke.py", "build.py", "smoke.py", "mqtt_smoke.py")])
 (out / "SHA256SUMS.txt").write_bytes(("\n".join(checks) + "\n").encode())

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -12,6 +13,7 @@ import (
 )
 
 type console struct {
+	tls              tlsStats
 	device           netip.Addr
 	restrict         bool // --device-ip задан: файлы и инициализация только с этого адреса
 	mqtt             *deviceHook
@@ -53,6 +55,9 @@ func (c *console) askHardware(question string) bool {
 }
 
 func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.TLS != nil {
+		w = c.logHTTPS(w, r)
+	}
 	peer, err := netip.ParseAddrPort(r.RemoteAddr)
 	device := err == nil && peer.Addr().Unmap() == c.device
 	switch {
@@ -64,7 +69,12 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		http.Error(w, "Paused", http.StatusServiceUnavailable)
 	case c.discovery != nil && r.URL.Path == initPath:
-		c.discovery.serve(w, r, time.Now())
+		if c.discovery.serve(w, r, time.Now()) && r.TLS != nil {
+			c.tls.initOK.Add(1)
+			log.Print("HTTPS Device/InitV2 reply sent")
+		}
+	case c.rel == nil:
+		http.NotFound(w, r)
 	default:
 		// Associate a completed write with the check seen when the GET began.
 		var check uint64
@@ -132,7 +142,7 @@ func (c *console) run(in io.Reader, out io.Writer, quit func()) {
 				serving = "paused"
 			}
 			if c.mqtt == nil {
-				fmt.Fprintf(out, "Pixoo %s | HTTP %s, manifests %d, files %d%s\n", c.pixoo(), serving, c.manifests.Load(), c.files.Load(), c.discovery.status())
+				fmt.Fprintf(out, "Pixoo %s | HTTP %s, manifests %d, files %d%s\n", c.pixoo(), serving, c.manifests.Load(), c.files.Load(), c.discovery.status()+c.tls.status())
 				continue
 			}
 			st := c.mqtt.snapshot()
@@ -144,7 +154,7 @@ func (c *console) run(in io.Reader, out io.Writer, quit func()) {
 				last = st.lastCheck.Format(time.RFC3339)
 			}
 			fmt.Fprintf(out, "Pixoo %s %s | MQTT sessions %d, subscriptions %d, publications %d, version checks %d, last %s, update offers %d | Device/Connect %d, Sys/GetConf %d | HTTP %s, manifests %d, files %d%s\n",
-				c.pixoo(), state, st.sessions, st.subscriptions, st.publications, st.checks, last, st.offers, st.connectRequests, st.settingsRequests, serving, c.manifests.Load(), c.files.Load(), c.discovery.status())
+				c.pixoo(), state, st.sessions, st.subscriptions, st.publications, st.checks, last, st.offers, st.connectRequests, st.settingsRequests, serving, c.manifests.Load(), c.files.Load(), c.discovery.status()+c.tls.status())
 		case "last-check":
 			if c.mqtt == nil {
 				fmt.Fprintln(out, "MQTT is off. Use status for HTTP statistics.")
@@ -152,6 +162,10 @@ func (c *console) run(in io.Reader, out io.Writer, quit func()) {
 			}
 			fmt.Fprintln(out, c.mqtt.snapshot().describeCheck())
 		case "release":
+			if c.rel == nil {
+				fmt.Fprintln(out, "Initialization only: no release loaded.")
+				continue
+			}
 			body, err := c.rel.manifestJSON()
 			if err != nil {
 				fmt.Fprintln(out, "Failed to build the manifest:", err)

@@ -69,7 +69,7 @@ type initReply struct {
 	ScreenOnOff  int
 }
 
-func (d *discovery) serve(w http.ResponseWriter, r *http.Request, now time.Time) {
+func (d *discovery) serve(w http.ResponseWriter, r *http.Request, now time.Time) bool {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	// In ota_1 the HTTP method is zero (GET) even though a JSON body
@@ -77,7 +77,7 @@ func (d *discovery) serve(w http.ResponseWriter, r *http.Request, now time.Time)
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		w.Header().Set("Allow", "GET, POST")
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		return
+		return false
 	}
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<10))
 	if err != nil {
@@ -87,13 +87,13 @@ func (d *discovery) serve(w http.ResponseWriter, r *http.Request, now time.Time)
 		} else {
 			http.Error(w, "Bad Request", http.StatusBadRequest)
 		}
-		return
+		return false
 	}
 	var req initRequest
 	if json.Unmarshal(raw, &req) != nil || req.Command != initCommand ||
 		(req.DeviceType != "" && req.DeviceType != "Divoom") || req.DeviceID < 0 {
 		http.Error(w, "Bad Request", http.StatusBadRequest)
-		return
+		return false
 	}
 	_, offset := now.Zone()
 	deviceID := req.DeviceID
@@ -109,13 +109,15 @@ func (d *discovery) serve(w http.ResponseWriter, r *http.Request, now time.Time)
 	body, err := json.Marshal(reply)
 	if err != nil {
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-		return
+		return false
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	if n, err := w.Write(body); err == nil && n == len(body) {
 		d.sent.Add(1)
+		return true
 	}
+	return false
 }
 
 func (d *discovery) status() string {

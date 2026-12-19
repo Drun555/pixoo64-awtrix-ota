@@ -1,6 +1,6 @@
 """HTTP loopback checks with a supplied image.
 
-Порты 80 и 1883 фиксированы, поэтому без root скрипт сам перезапускается в
+Порты 80, 443 и 1883 фиксированы, поэтому без root скрипт сам перезапускается в
 user+net namespace с поднятым loopback (unshare -rn). Запуск:
     python3 smoke.py BIN FIRMWARE [--console]
 """
