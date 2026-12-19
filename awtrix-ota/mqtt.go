@@ -137,8 +137,14 @@ func (h *deviceHook) snapshot() mqttStats {
 	return h.stats
 }
 
-func (h *deviceHook) OnSessionEstablished(_ *mqtt.Client, pk packets.Packet) {
+func (h *deviceHook) OnSessionEstablished(cl *mqtt.Client, pk packets.Packet) {
+	// Accept a retained Will at CONNECT, but never replay device data to
+	// the next client if this connection drops.
+	if cl != nil {
+		atomic.StoreUint32(&cl.Properties.Will.Flag, 0)
+	}
 	h.mu.Lock()
+	h.lastPubrec = time.Time{}
 	h.stats.online = true
 	h.stats.sessions++
 	h.stats.protocol = pk.ProtocolVersion
@@ -483,7 +489,7 @@ func (h *deviceHook) sendUpdateOfferTo(topic string, deviceID, packetFlag json.R
 		return
 	}
 	h.recordOffer(true)
-	log.Printf("Update offer sent: Version %d, topic %s, subscribers %d (%s).", h.rel.version(), topic, subs, trigger)
+	log.Printf("Update offer sent: Version %d, subscribers %d (%s).", h.rel.version(), subs, trigger)
 }
 
 func (h *deviceHook) sendPushUpdate(deviceID json.RawMessage, trigger string) {
@@ -515,7 +521,7 @@ func (h *deviceHook) sendPushUpdate(deviceID json.RawMessage, trigger string) {
 		return
 	}
 	h.recordOffer(true)
-	log.Printf("Sys/PushUpdate sent: Software %d, topic %s, subscribers %d (%s).", h.rel.version(), topic, subs, trigger)
+	log.Printf("Sys/PushUpdate sent: Software %d, subscribers %d (%s).", h.rel.version(), subs, trigger)
 }
 
 func (h *deviceHook) recordOffer(ok bool) {

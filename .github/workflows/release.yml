@@ -40,4 +40,5 @@ jobs:
             dist/awtrix-ota-macos-arm64.zip \
             dist/awtrix-ota-windows-amd64.zip \
             dist/awtrix-ota-windows-arm64.zip \
+            dist/awtrix-ota-source.zip \
             dist/SHA256SUMS.txt

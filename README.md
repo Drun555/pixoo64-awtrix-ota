@@ -23,6 +23,9 @@ Take a look at [flashing through UART](https://github.com/Drun555/pixoo64-awtrix
    |---|---|
    | `app.divoom-gz.com` | your computer IP |
    | `f.divoom-gz.com` | your computer IP |
+   | `fin.divoom-gz.com` | your computer IP |
+
+   Point all three domains to the same IP. The Pixoo uses `app.divoom-gz.com` for initialization and can download firmware from either `f.divoom-gz.com` or `fin.divoom-gz.com`.
 
 3. Download [last release of the server](https://github.com/Drun555/pixoo64-awtrix-ota/releases/) and [AWTRIX-Pixoo64-c9bd259.bin](https://github.com/Drun555/pixoo64-awtrix-ota/blob/main/AWTRIX-Pixoo64-c9bd259.bin) from this repo, then place it next to the `awtrix-ota` executable.
 
@@ -39,4 +42,4 @@ Take a look at [flashing through UART](https://github.com/Drun555/pixoo64-awtrix
 
    Replace `192.168.X.X` with your computer IP. On a windows, start Terminal with an administrator. On Linux / macOS you might have to use sudo. This server occupies 80 and 1883 ports.
 
-6. **Turn on your Pixoo 64.** It will contact the fake server, download the firmware, and install it.
+6. **Turn on your Pixoo 64.** Watch the server log for the update offer and an HTTP GET for the firmware. After the Pixoo reboots, check that AWTRIX starts, then remove the DNS redirects.

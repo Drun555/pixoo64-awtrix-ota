@@ -59,12 +59,24 @@ func TestMQTTAcceptsRetainedLastWill(t *testing.T) {
 	// MQTT 3.1.1 CONNECT with CleanSession=1, WillFlag=1, WillRetain=1 (flags=0x26).
 	var payload []byte
 	payload = append(payload, 0x00, 0x04, 'M', 'Q', 'T', 'T', 0x04, 0x26, 0x00, 0x1e)
-	payload = append(payload, 0x00, 0x03, 'p', 'i', 'x')         // client ID
-	payload = append(payload, 0x00, 0x04, 'w', 'i', 'l', 'l')    // will topic
-	payload = append(payload, 0x00, 0x03, 'o', 'f', 'f')         // will message
+	payload = append(payload, 0x00, 0x03, 'p', 'i', 'x')      // client ID
+	payload = append(payload, 0x00, 0x04, 'w', 'i', 'l', 'l') // will topic
+	payload = append(payload, 0x00, 0x03, 'o', 'f', 'f')      // will message
 	pkt := append([]byte{0x10}, encLen(len(payload))...)
 	pkt = append(pkt, payload...)
 	exchange(t, c, string(pkt), "\x20\x02\x00\x00")
+	c.Close() // Drop TCP without MQTT DISCONNECT to trigger the Will.
+	// This broker accepts the next connection only after processing the drop.
+	next, err := net.DialTimeout("tcp4", b.address, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Close()
+	next.SetDeadline(time.Now().Add(3 * time.Second))
+	exchange(t, next, string(pkt), "\x20\x02\x00\x00")
+	if len(b.hook.server.Topics.Messages("will")) != 0 {
+		t.Fatal("Will payload retained across sessions")
+	}
 }
 
 func TestMQTTPubrecBurstPacing(t *testing.T) {
@@ -84,6 +96,10 @@ func TestMQTTPubrecBurstPacing(t *testing.T) {
 	secondDur := time.Since(start)
 	if secondDur >= 20*time.Millisecond {
 		t.Fatalf("second PUBREC in same burst took %s (expected immediate)", secondDur)
+	}
+	h.OnSessionEstablished(nil, packets.Packet{ProtocolVersion: 4})
+	if !h.lastPubrec.IsZero() {
+		t.Fatal("PUBREC burst carried over to a new connection")
 	}
 }
 
