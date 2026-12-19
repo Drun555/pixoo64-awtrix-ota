@@ -16,6 +16,10 @@ const initCommand = "Device/InitV2"
 const initPath = "/" + initCommand
 const clientMQTTPort = 1883
 
+// defaultDeviceID is returned in Device/InitV2 when the Pixoo sends DeviceId 0
+// on boot, so the device subscribes to a non-zero divoom/2/<id>/get topic.
+const defaultDeviceID int32 = 100001
+
 // Only an explicitly configured local peer may request the MQTT address.
 // Binding a broker alone does not enable discovery.
 type discovery struct {
@@ -92,9 +96,13 @@ func (d *discovery) serve(w http.ResponseWriter, r *http.Request, now time.Time)
 		return
 	}
 	_, offset := now.Zone()
+	deviceID := req.DeviceID
+	if deviceID == 0 {
+		deviceID = defaultDeviceID
+	}
 	// In ota_1 an omitted ScreenOnOff can enter the display-off branch.
 	reply := initReply{
-		Command: initCommand, IP: d.addr.String(), DeviceID: req.DeviceID,
+		Command: initCommand, IP: d.addr.String(), DeviceID: deviceID,
 		PacketFlag: req.PacketFlag, ServerType: req.ServerType, UTCTime: now.Unix(),
 		TimeZone: offset, TimeZoneCode: clockZone(offset), ScreenOnOff: 1,
 	}
