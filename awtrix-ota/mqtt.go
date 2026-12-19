@@ -77,26 +77,46 @@ type clientSession struct {
 	missingIDReported bool
 }
 
+const pubrecBurstDelay = 400 * time.Millisecond
+
 type deviceHook struct {
 	mqtt.HookBase
-	reported *atomic.Int64     // версия рамки из Device/Connect и Device/ConnectApp
-	hardware atomic.Int64      // ревизия платы рамки (поле Hardware), 0 — неизвестна
-	ask      func(string) bool // опрос оператора о продолжении (nil — спросят нельзя)
-	server   *mqtt.Server
-	rel      *release
-	mu       sync.Mutex
-	stats    mqttStats
-	clients  map[string]*clientSession
+	reported    *atomic.Int64     // версия рамки из Device/Connect и Device/ConnectApp
+	hardware    atomic.Int64      // ревизия платы рамки (поле Hardware), 0 — неизвестна
+	ask         func(string) bool // опрос оператора о продолжении (nil — спросят нельзя)
+	server      *mqtt.Server
+	rel         *release
+	pubrecDelay time.Duration
+	mu          sync.Mutex
+	lastPubrec  time.Time
+	stats       mqttStats
+	clients     map[string]*clientSession
 }
 
 func (*deviceHook) ID() string { return "pixoo-console" }
 
 func (*deviceHook) Provides(event byte) bool {
 	switch event {
-	case mqtt.OnACLCheck, mqtt.OnConnectAuthenticate, mqtt.OnSessionEstablished, mqtt.OnDisconnect, mqtt.OnSubscribed, mqtt.OnPublish, mqtt.OnPacketSent:
+	case mqtt.OnACLCheck, mqtt.OnConnectAuthenticate, mqtt.OnSessionEstablished, mqtt.OnDisconnect, mqtt.OnSubscribed, mqtt.OnPublish, mqtt.OnPacketEncode, mqtt.OnPacketSent:
 		return true
 	}
 	return false
+}
+
+// OnPacketEncode pauses once per burst before the first QoS 2 PUBREC so a real
+// Pixoo 64 can finish its initial publish burst without dropping the session at
+// LAN latency.
+func (h *deviceHook) OnPacketEncode(_ *mqtt.Client, pk packets.Packet) packets.Packet {
+	if pk.FixedHeader.Type == packets.Pubrec && h.pubrecDelay > 0 {
+		h.mu.Lock()
+		first := time.Since(h.lastPubrec) > time.Second
+		h.lastPubrec = time.Now()
+		h.mu.Unlock()
+		if first {
+			time.Sleep(h.pubrecDelay)
+		}
+	}
+	return pk
 }
 
 // Аутентификации нет намеренно: рамка приходит со своим MAC в качестве
@@ -215,6 +235,8 @@ func (h *deviceHook) OnPublish(cl *mqtt.Client, pk packets.Packet) (packets.Pack
 	if check {
 		deviceID, packetFlag = requestIDs(pk)
 	}
+	var pushDeviceID json.RawMessage
+	replyTopic := offerTopic
 	h.mu.Lock()
 	h.stats.publications++
 	if known {
@@ -222,6 +244,16 @@ func (h *deviceHook) OnPublish(cl *mqtt.Client, pk packets.Packet) (packets.Pack
 		case "Device/Connect":
 			h.stats.connectRequests++
 			h.rememberStatus(pk)
+			// Real Pixoo 64 (HW 92 / FW 92078) subscribes to divoom/2/<id>/get
+			// and divoom/2/DeviceHeart, not DivoomAppBin. Once it reports
+			// Device/Connect, push Sys/PushUpdate on its /get topic.
+			if cl != nil {
+				st := h.session(cl.ID)
+				if st.deviceID != nil && !st.bin && !st.offered {
+					st.offered = true
+					pushDeviceID = st.deviceID
+				}
+			}
 		case "Device/ConnectApp":
 			h.rememberStatus(pk)
 		case "Sys/GetConf":
@@ -229,6 +261,12 @@ func (h *deviceHook) OnPublish(cl *mqtt.Client, pk packets.Packet) (packets.Pack
 		}
 	}
 	if check {
+		if cl != nil {
+			st := h.session(cl.ID)
+			if !st.bin && st.deviceID != nil {
+				replyTopic = deviceGetTopic(st.deviceID)
+			}
+		}
 		h.stats.checks++
 		h.stats.lastCheck = time.Now()
 		h.stats.last = checkActivity{
@@ -241,7 +279,9 @@ func (h *deviceHook) OnPublish(cl *mqtt.Client, pk packets.Packet) (packets.Pack
 	}
 	h.mu.Unlock()
 	if check {
-		h.sendUpdateOffer(deviceID, packetFlag, "Pixoo requested a version check")
+		h.sendUpdateOfferTo(replyTopic, deviceID, packetFlag, "Pixoo requested a version check")
+	} else if pushDeviceID != nil {
+		h.sendPushUpdate(pushDeviceID, "Pixoo sent Device/Connect")
 	}
 	// Keep MQTT transport acknowledgements, but never retain or relay device data.
 	pk.Ignore = true
@@ -376,7 +416,46 @@ func (h *deviceHook) confirmHardware() bool {
 // PacketFlag не выдумывается: ночной запрос уходит без ожидания ответа
 // (packet+0x68 нулевой в 0x4013f10c), поэтому предложение проходит как
 // команда вне очереди: 0x40133d38 → 0x40135337 → событие 0x2a → задача OTA.
+type pushUpdateOffer struct {
+	Command          string          `json:"Command"`
+	DeviceId         json.RawMessage `json:"DeviceId"`
+	FileId           string          `json:"FileId"`
+	Hardware         int64           `json:"Hardware"`
+	PacketTimeMS     int             `json:"PacketTimeMS"`
+	PacketTimeSecond int64           `json:"PacketTimeSecond"`
+	Sha1             string          `json:"Sha1"`
+	Software         int64           `json:"Software"`
+	TarFileId        string          `json:"TarFileId"`
+	TarSha1          string          `json:"TarSha1"`
+}
+
+func deviceGetTopic(deviceID json.RawMessage) string {
+	return "divoom/2/" + strings.TrimSpace(string(deviceID)) + "/get"
+}
+
+func buildPushUpdate(rel *release, deviceID json.RawMessage, hardware int64, now time.Time) ([]byte, error) {
+	if hardware <= 0 {
+		hardware = testedHardware
+	}
+	return json.Marshal(pushUpdateOffer{
+		Command:          "Sys/PushUpdate",
+		DeviceId:         deviceID,
+		FileId:           strings.TrimPrefix(rel.filePath, "/"),
+		Hardware:         hardware,
+		PacketTimeMS:     now.Nanosecond() / 1e6,
+		PacketTimeSecond: now.Unix(),
+		Sha1:             rel.firmware.sha1,
+		Software:         rel.version(),
+		TarFileId:        "",
+		TarSha1:          "",
+	})
+}
+
 func (h *deviceHook) sendUpdateOffer(deviceID, packetFlag json.RawMessage, trigger string) {
+	h.sendUpdateOfferTo(offerTopic, deviceID, packetFlag, trigger)
+}
+
+func (h *deviceHook) sendUpdateOfferTo(topic string, deviceID, packetFlag json.RawMessage, trigger string) {
 	if h.server == nil || h.rel == nil {
 		log.Printf("%s. Update offer not sent: the broker or release is not configured.", trigger)
 		return
@@ -392,19 +471,51 @@ func (h *deviceHook) sendUpdateOffer(deviceID, packetFlag json.RawMessage, trigg
 		return
 	}
 	subs := 0
-	if s := h.server.Topics.Subscribers(offerTopic); s != nil {
+	if s := h.server.Topics.Subscribers(topic); s != nil {
 		subs = len(s.Subscriptions)
 	}
 	h.mu.Lock()
 	h.stats.offerSubs = subs
 	h.mu.Unlock()
-	if err = h.server.Publish(offerTopic, body, false, 0); err != nil {
+	if err = h.server.Publish(topic, body, false, 0); err != nil {
 		h.recordOffer(false)
 		log.Printf("Failed to send the update offer: %v", err)
 		return
 	}
 	h.recordOffer(true)
-	log.Printf("Update offer sent: Version %d, topic subscribers %d (%s).", h.rel.version(), subs, trigger)
+	log.Printf("Update offer sent: Version %d, topic %s, subscribers %d (%s).", h.rel.version(), topic, subs, trigger)
+}
+
+func (h *deviceHook) sendPushUpdate(deviceID json.RawMessage, trigger string) {
+	if h.server == nil || h.rel == nil {
+		log.Printf("%s. Push update not sent: the broker or release is not configured.", trigger)
+		return
+	}
+	if !h.confirmHardware() {
+		log.Printf("Push update not sent (%s): the operator did not confirm the board revision.", trigger)
+		return
+	}
+	topic := deviceGetTopic(deviceID)
+	body, err := buildPushUpdate(h.rel, deviceID, h.hardware.Load(), time.Now())
+	if err != nil {
+		h.recordOffer(false)
+		log.Printf("Failed to build Sys/PushUpdate: %v", err)
+		return
+	}
+	subs := 0
+	if s := h.server.Topics.Subscribers(topic); s != nil {
+		subs = len(s.Subscriptions)
+	}
+	h.mu.Lock()
+	h.stats.offerSubs = subs
+	h.mu.Unlock()
+	if err = h.server.Publish(topic, body, false, 0); err != nil {
+		h.recordOffer(false)
+		log.Printf("Failed to send Sys/PushUpdate: %v", err)
+		return
+	}
+	h.recordOffer(true)
+	log.Printf("Sys/PushUpdate sent: Software %d, topic %s, subscribers %d (%s).", h.rel.version(), topic, subs, trigger)
 }
 
 func (h *deviceHook) recordOffer(ok bool) {
@@ -481,12 +592,12 @@ func startBroker(parent context.Context, cfg brokerConfig, rel *release, reporte
 	caps.MaximumSessionExpiryInterval = 60
 	caps.MaximumClientWritesPending = 64
 	caps.MaximumInflight = 64
-	caps.RetainAvailable = 0
+	caps.RetainAvailable = 1 // Pixoo sets a retained Last Will during MQTT CONNECT.
 	// Broker internals can include client IDs, topic names and message contents.
 	// InlineClient allows the broker to publish its own update offers; inline
 	// clients do not count toward MaximumClients and never connect over TCP.
 	s := mqtt.New(&mqtt.Options{Capabilities: caps, InlineClient: true, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
-	h := &deviceHook{reported: reported, server: s, rel: rel}
+	h := &deviceHook{reported: reported, server: s, rel: rel, pubrecDelay: pubrecBurstDelay}
 	if err = s.AddHook(h, nil); err == nil {
 		err = s.Serve()
 	}
