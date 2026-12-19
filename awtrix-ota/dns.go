@@ -15,15 +15,12 @@ import (
 	"time"
 )
 
-// updateDomains — домены облака Divoom, которые рамка резолвит при обновлении:
-// app.divoom-gz.com — адрес инициализации (Device/InitV2 и MQTT),
-// f.divoom-gz.com и fin.divoom-gz.com — базовые адреса скачивания прошивки
-// (на реальной Pixoo 64 HW 92 / FW 92078 загрузка идёт с fin.divoom-gz.com).
-// Сырые IP 120.76.41.61 и 47.88.33.110 недостижимы: ветка выбора требует
-// config[1] (use_ip_flag) != 0, а этот байт обнуляется при каждой загрузке
-// и writers в образе нет. После старта сервер проверяет, разрешаются ли
-// домены в адрес --host-ip.
-var updateDomains = []string{"app.divoom-gz.com", "f.divoom-gz.com", "fin.divoom-gz.com"}
+// Local service names used by the stock and US variants. api.country.is is
+// an unrelated regional lookup and is deliberately excluded.
+var updateDomains = []string{
+	"app.divoom-gz.com", "appin.divoom-gz.com", "appusa.divoom-gz.com",
+	"f.divoom-gz.com", "fin.divoom-gz.com",
+}
 
 // dnsTimeout — предел на один запрос к одному DNS-серверу.
 const dnsTimeout = 2 * time.Second

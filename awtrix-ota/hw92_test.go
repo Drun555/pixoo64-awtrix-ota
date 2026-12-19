@@ -17,8 +17,8 @@ import (
 	"github.com/mochi-mqtt/server/v2/packets"
 )
 
-func TestUpdateDomainsIncludeFin(t *testing.T) {
-	for _, want := range []string{"app.divoom-gz.com", "f.divoom-gz.com", "fin.divoom-gz.com"} {
+func TestUpdateDomainsIncludeRegionalHosts(t *testing.T) {
+	for _, want := range []string{"app.divoom-gz.com", "appin.divoom-gz.com", "appusa.divoom-gz.com", "f.divoom-gz.com", "fin.divoom-gz.com"} {
 		if !slices.Contains(updateDomains, want) {
 			t.Errorf("updateDomains %v missing %q", updateDomains, want)
 		}

@@ -22,10 +22,12 @@ It [seems like](https://github.com/Drun555/pixoo64-awtrix-ota/issues/1) it's wor
    | Domain | Points to |
    |---|---|
    | `app.divoom-gz.com` | your computer IP |
+   | `appin.divoom-gz.com` | your computer IP |
+   | `appusa.divoom-gz.com` | your computer IP |
    | `f.divoom-gz.com` | your computer IP |
    | `fin.divoom-gz.com` | your computer IP |
 
-   Point all three domains to the same IP. The Pixoo uses `app.divoom-gz.com` for initialization and can download firmware from either `f.divoom-gz.com` or `fin.divoom-gz.com`.
+   Point all five domains to the same IP. The Pixoo can use different servers depending on its region. US units may contact `appin.divoom-gz.com` and `appusa.divoom-gz.com` during startup. Leave `api.country.is` unchanged.
 
 3. Download [last release of the server](https://github.com/Drun555/pixoo64-awtrix-ota/releases/) and [AWTRIX-Pixoo64-c9bd259.bin](https://github.com/Drun555/pixoo64-awtrix-ota/blob/main/AWTRIX-Pixoo64-c9bd259.bin) from this repo, then place it next to the `awtrix-ota` executable.
 
