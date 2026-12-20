@@ -6,7 +6,7 @@
 > This tool is vibecoded. Only you are in charge of any consequences. God speed.
 
 > [!WARNING]
-> Current AWTRIX firmware tested on 92 revision of Pixoo 64. If our server tells you about hardware revision mismatch, it will be extremely wise to abort. Remember: UART can make a backup of your system, and OTA can't.
+> Current AWTRIX firmware tested on 92 revision of Pixoo 64. If our server tells you about hardware revision mismatch, it will be extremely wise to abort. Remember: UART can make a backup of your system, and OTA can't. There's also [was a brave hero](https://github.com/Drun555/pixoo64-awtrix-ota/issues/1#issuecomment-7885320077) who successefully flashed **90 revision**
 
 This repo contains a highly experimental tool to flash the custom firmware to your Pixoo 64. 
 
