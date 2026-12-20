@@ -10,9 +10,6 @@
 
 This repo contains a highly experimental tool to flash the custom firmware to your Pixoo 64. 
 
-~~It was not tested by the author, you are literally a testing rabbit. I am, however, will be really glad if someone would try this.~~
-It [seems like](https://github.com/Drun555/pixoo64-awtrix-ota/issues/1) it's working now, enjoy!
-
 ## Setup
 
 1. **Find your computer local IP.** 
