@@ -1,7 +1,7 @@
 # @name VictronEnergy
 # @display 64x64
 # @author dave
-# @version 1.0.0
+# @version 1.0.1
 # @desc Victron energy flows over Modbus TCP: grid, solar (AC and DC coupled), inverter, battery and loads, with animated arrows.
 # @config host text "GX device IP" default="" hint="192.168.1.50" help="Cerbo GX, Venus GX, Ekrano... Enable Modbus TCP on it: Settings > Services > Modbus TCP"
 # @config sysunit slider "System unit ID" default=100 min=0 max=247 help="Almost always 100 (com.victronenergy.system)"
@@ -14,7 +14,6 @@ import math
 import string
 
 class VictronEnergy
-  var tid, held
   var host, sysunit, batunit, vbunit
   var pv, load, grid, bat, bv, ba, soc, bstate, btemp, vstate
   var next, nextslow, status, okat
@@ -222,25 +221,11 @@ class VictronEnergy
   end
 
   # ---- own time slot in the rotation ------------------------------------
-  # On show, pause the global rotation and move to the next app after
-  # "secs" seconds. If the app is left earlier (buttons), undo everything.
-  def on_show()
-    self.dwell_stop()
-    var ms = int(num(store.get("secs",30),30)) * 1000
-    if ms <= 0 || settings.get("autoTransition") == false return end
-    rotation.pause()
-    self.held = true
-    self.tid = timer.after(ms, /-> self.dwell_done())
-  end
-  def on_hide() self.dwell_stop() end
-  def dwell_done()
-    self.tid = nil
-    if self.held rotation.resume() self.held = false end
-    rotation.next()
-  end
-  def dwell_stop()
-    if self.tid != nil timer.cancel(self.tid) self.tid = nil end
-    if self.held rotation.resume() self.held = false end
+  # The firmware asks each app how long it wants to stay on screen.
+  # "secs" = 0 keeps the global app duration.
+  def duration()
+    var s = int(num(store.get("secs",30),30))
+    return s > 0 ? s * 1000 : int(num(settings.get("appDurationMs"),15000))
   end
 
   # Header (rows 0-7): date, time and day of the week.
