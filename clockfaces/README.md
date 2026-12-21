@@ -18,6 +18,7 @@ Take a look at other ones at [Awtrix Hub](https://awtrix.de/scripts), they are a
 | ![PulseXP](PulseXP_64x64.gif) | [PulseXP](PulseXP.ax) | Rays of light that pulse to the music. Uses microphone. |
 | ![RunningTRex](RunningTRex_64x64.gif) | [RunningTRex](RunningTRex.ax) | Chrome |
 | ![Scoreboard](Scoreboard_64x64.gif) | [Scoreboard](Scoreboard.ax) | A scoreboard for two teams with three different styles |
+| ![ShellyEcoWittStation](ShellyEcoWittStation_64x64.gif) | [ShellyEcoWittStation](ShellyEcoWittStation.ax) | Ecowitt WS90 weather station through a Shelly BLU Gateway: temperature, humidity, pressure trend, wind gust and today's rain. Needs the [companion Shelly script](ShellyEcoWittStation.shelly.js) |
 | ![SilkOrbit](SilkOrbit_64x64.gif) | [SilkOrbit](SilkOrbit.ax) | Three shimmering ribbons weaving together |
 | ![Snowfall](Snowfall_64x64.gif) | [Snowfall](Snowfall.ax) | Snowflakes. You can set the number of flakes in the settings. |
 | ![ToDoList](ToDoList_64x64.gif) | [ToDoList](ToDoList.ax) | Home Assistant: a scrolling to-do list |
