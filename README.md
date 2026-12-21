@@ -6,7 +6,7 @@
 > This tool is vibecoded. Only you are in charge of any consequences. God speed.
 
 > [!WARNING]
-> Known hardware revisions that works: 92, 90. In case things go wrong, you can[probably rollback by overwriting the OTA slot via UART using the previous slot
+> Known hardware revisions that works: 92, 90. In case things go wrong, you can (most probably) rollback by overwriting the OTA slot via UART using the previous slot
 
 This repo contains a highly experimental tool to flash the custom firmware to your Pixoo 64. 
 
