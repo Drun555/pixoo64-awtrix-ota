@@ -1,14 +1,12 @@
 # @name Weather
 # @display 64x64
 # @author dave
-# @version 0.5.0
-# @desc Clock, current weather and 4-day forecast (Open-Meteo). Optional: big temperature from your own weather station.
+# @version 0.6.0
+# @desc Clock, current weather and 4-day forecast for your city (Open-Meteo, no API key).
 # @config city text "City" default="" group=Location hint="Benicassim or Valencia, ES" help="Looked up once with Open-Meteo. Add a country code after a comma if the name is ambiguous. Leave empty to use the coordinates below"
 # @config lat text "Latitude" default="40.0556" group=Location help="Used when City is empty"
 # @config lon text "Longitude" default="0.0636" group=Location help="Used when City is empty"
-# @config station text "Your weather station URL (JSON, optional)" default="" group=Station help="If set, the big temperature is read from here"
-# @config demo bool "Demo mode" default=false group=Station help="Cycles through all weather icons"
-# @config field text "Temperature field in the JSON" default="temp" group=Station help="Dot path, e.g. current.temp_c"
+# @config demo bool "Demo mode" default=false help="Cycles through all weather icons"
 # @config secs slider "Seconds on screen" default=30 min=0 max=300 help="0 = use the global app duration"
 
 import json
@@ -17,9 +15,9 @@ import string
 
 class Tiempo
   var tid, held
-  var lat, lon, station, field, city, cc, geo
+  var lat, lon, city, cc, geo
   var cur, curcode, isday, tmax, tmin, days, codes, hi, lo
-  var stemp, next, snext, status, demo
+  var next, status, demo
 
   var GLYPH, WD3, WD2, SCLOUD
   def tables()
@@ -55,10 +53,8 @@ class Tiempo
         self.geo = true
       end
     end
-    self.station = string.replace(store.get("station","")," ","")
-    self.field = store.get("field","temp")
     self.demo = store.get("demo",false)
-    self.next = 0 self.snext = 0
+    self.next = 0
     self.status = "Cargando"
   end
 
@@ -287,10 +283,6 @@ class Tiempo
         "&timezone=auto&forecast_days=5"
       http.get(url, /b,s->self.got(b,s), {"timeout":10,"cap":8192})
     end
-    if size(self.station) && now >= self.snext
-      self.snext = now + 60000
-      http.get(self.station, /b,s->self.gotstation(b,s), {"timeout":8,"cap":8192})
-    end
   end
 
   def got(b,s)
@@ -332,17 +324,6 @@ class Tiempo
     self.geo = false
     self.status = "Cargando"
     self.next = 0
-  end
-
-  def gotstation(b,s)
-    var v = s==200 && b ? json.load(b) : nil
-    for k:string.split(self.field,".")
-      if isinstance(v,map) v = v.find(k)
-      elif isinstance(v,list) && int(k) < size(v) v = v[int(k)]
-      else v = nil end
-    end
-    if type(v) == "string" v = number(v) end
-    if type(v) == "int" || type(v) == "real" self.stemp = v else self.stemp = nil end
   end
 
   # ---- pantalla --------------------------------------------------------
@@ -424,17 +405,13 @@ class Tiempo
     var bk = self.kind(self.curcode)
     if self.demo bk = KINDS[(t/3000)%8] end
     self.icon_big(bk,12,22,t)
-    var temp = self.stemp != nil ? self.stemp : self.cur
-    var ts = str(self.rnd(temp))
+    var ts = str(self.rnd(self.cur))
     var bw = size(ts)*11-2
     var bx = 46 - bw/2
     self.big(bx,11,ts,0xffffff,0x8c8c8c)
     rect(bx+bw+1,11,3,3,0xd0d0d0)
-    if self.stemp != nil pixel(63,27,0x5fd35f) end
     # max | min de hoy
     var mx = self.tmax var mn = self.tmin
-    if self.stemp != nil && mx != nil && self.stemp > mx mx = self.stemp end
-    if self.stemp != nil && mn != nil && self.stemp < mn mn = self.stemp end
     var a = str(self.rnd(mx)) var b = str(self.rnd(mn))
     var row = self.tw(a)+2+5+self.tw(b)+2
     var x = 46 - row/2
