@@ -1,10 +1,11 @@
 # @name Weather
 # @display 64x64
 # @author dave
-# @version 0.4.0
+# @version 0.5.0
 # @desc Clock, current weather and 4-day forecast (Open-Meteo). Optional: big temperature from your own weather station.
-# @config lat text "Latitude" default="40.0556" group=Location
-# @config lon text "Longitude" default="0.0636" group=Location
+# @config city text "City" default="" group=Location hint="Benicassim or Valencia, ES" help="Looked up once with Open-Meteo. Add a country code after a comma if the name is ambiguous. Leave empty to use the coordinates below"
+# @config lat text "Latitude" default="40.0556" group=Location help="Used when City is empty"
+# @config lon text "Longitude" default="0.0636" group=Location help="Used when City is empty"
 # @config station text "Your weather station URL (JSON, optional)" default="" group=Station help="If set, the big temperature is read from here"
 # @config demo bool "Demo mode" default=false group=Station help="Cycles through all weather icons"
 # @config field text "Temperature field in the JSON" default="temp" group=Station help="Dot path, e.g. current.temp_c"
@@ -16,7 +17,7 @@ import string
 
 class Tiempo
   var tid, held
-  var lat, lon, station, field
+  var lat, lon, station, field, city, cc, geo
   var cur, curcode, isday, tmax, tmin, days, codes, hi, lo
   var stemp, next, snext, status, demo
 
@@ -37,8 +38,23 @@ class Tiempo
 
   def init()
     self.tables()
-    self.lat = store.get("lat","40.0556")
-    self.lon = store.get("lon","0.0636")
+    self.lat = string.replace(str(store.get("lat","40.0556"))," ","")
+    self.lon = string.replace(str(store.get("lon","0.0636"))," ","")
+    # Ciudad opcional: "Nombre" o "Nombre, CC" (codigo de pais ISO).
+    var raw = str(store.get("city",""))
+    var parts = string.split(raw,",")
+    self.city = self.trim(parts[0])
+    self.cc = size(parts) > 1 ? self.trim(parts[1]) : ""
+    self.geo = false
+    if size(self.city)
+      # Coordenadas ya resueltas para esta misma ciudad: no volver a buscar.
+      if store.get("geo_q","") == raw && size(str(store.get("geo_lat","")))
+        self.lat = str(store.get("geo_lat"))
+        self.lon = str(store.get("geo_lon"))
+      else
+        self.geo = true
+      end
+    end
     self.station = string.replace(store.get("station","")," ","")
     self.field = store.get("field","temp")
     self.demo = store.get("demo",false)
@@ -47,6 +63,25 @@ class Tiempo
   end
 
   # ---- utilidades -------------------------------------------------------
+  def trim(s)
+    var a = 0 var b = size(s)-1
+    while a <= b && (s[a] == " " || s[a] == "\t") a += 1 end
+    while b >= a && (s[b] == " " || s[b] == "\t") b -= 1 end
+    return a > b ? "" : s[a..b]
+  end
+  # Codifica para URL byte a byte (UTF-8 incluido: acentos, n con tilde...).
+  def urlenc(s)
+    var o = ""
+    for i:0..size(s)-1
+      var b = string.byte(s[i])
+      if (b>=48 && b<=57) || (b>=65 && b<=90) || (b>=97 && b<=122) || b==45 || b==46 || b==95 || b==126
+        o += s[i]
+      else
+        o += string.format("%%%02X",b)
+      end
+    end
+    return o
+  end
   def rnd(v)
     if v == nil return nil end
     return v >= 0 ? int(v+0.5) : -int(-v+0.5)
@@ -234,6 +269,17 @@ class Tiempo
   # ---- datos -----------------------------------------------------------
   def loop()
     var now = now_ms()
+    if self.geo
+      if now >= self.next
+        self.next = now + 30000
+        self.status = "Buscando"
+        var g = "https://geocoding-api.open-meteo.com/v1/search?count=1&format=json&name="+self.urlenc(self.city)
+        if size(self.cc) g += "&countryCode="+self.urlenc(self.cc)
+        end
+        http.get(g, /b,s->self.gotgeo(b,s), {"timeout":10,"cap":8192})
+      end
+      return
+    end
     if now >= self.next
       self.next = now + 30000
       var url = "https://api.open-meteo.com/v1/forecast?latitude="+self.lat+"&longitude="+self.lon+
@@ -264,6 +310,28 @@ class Tiempo
     self.tmin = size(self.lo) ? self.lo[0] : nil
     self.status = ""
     self.next = now_ms() + 600000
+  end
+
+  def gotgeo(b,s)
+    var d = s==200 && b ? json.load(b) : nil
+    if !isinstance(d,map)
+      self.status = s==0 ? "Sin red" : "Error "+str(s)
+      return
+    end
+    var r = d.find("results")
+    if !isinstance(r,list) || !size(r) || !isinstance(r[0],map) || r[0].find("latitude") == nil
+      self.status = "Ciudad?"
+      self.next = now_ms() + 600000
+      return
+    end
+    self.lat = str(r[0]["latitude"])
+    self.lon = str(r[0]["longitude"])
+    store.set("geo_q", str(store.get("city","")))
+    store.set("geo_lat", self.lat)
+    store.set("geo_lon", self.lon)
+    self.geo = false
+    self.status = "Cargando"
+    self.next = 0
   end
 
   def gotstation(b,s)
