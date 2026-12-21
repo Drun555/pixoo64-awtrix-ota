@@ -1,7 +1,7 @@
 # @name Weather
 # @display 64x64
 # @author dave
-# @version 0.6.0
+# @version 0.6.1
 # @desc Clock, current weather and 4-day forecast for your city (Open-Meteo, no API key).
 # @config city text "City" default="" group=Location hint="Benicassim or Valencia, ES" help="Looked up once with Open-Meteo. Add a country code after a comma if the name is ambiguous. Leave empty to use the coordinates below"
 # @config lat text "Latitude" default="40.0556" group=Location help="Used when City is empty"
@@ -14,7 +14,6 @@ import math
 import string
 
 class Tiempo
-  var tid, held
   var lat, lon, city, cc, geo
   var cur, curcode, isday, tmax, tmin, days, codes, hi, lo
   var next, status, demo
@@ -327,26 +326,12 @@ class Tiempo
   end
 
   # ---- pantalla --------------------------------------------------------
-  # ---- tiempo propio en la rotacion ------------------------------------
-  # Al aparecer pausa la rotacion global y pasa a la siguiente app tras
-  # "secs" segundos. Si se cambia antes (botones), deja todo como estaba.
-  def on_show()
-    self.dwell_stop()
-    var ms = int(num(store.get("secs",30),30)) * 1000
-    if ms <= 0 || settings.get("autoTransition") == false return end
-    rotation.pause()
-    self.held = true
-    self.tid = timer.after(ms, /-> self.dwell_done())
-  end
-  def on_hide() self.dwell_stop() end
-  def dwell_done()
-    self.tid = nil
-    if self.held rotation.resume() self.held = false end
-    rotation.next()
-  end
-  def dwell_stop()
-    if self.tid != nil timer.cancel(self.tid) self.tid = nil end
-    if self.held rotation.resume() self.held = false end
+  # ---- own time slot in the rotation ------------------------------------
+  # The firmware asks each app how long it wants to stay on screen.
+  # "secs" = 0 keeps the global app duration.
+  def duration()
+    var s = int(num(store.get("secs",30),30))
+    return s > 0 ? s * 1000 : int(num(settings.get("appDurationMs"),15000))
   end
 
   # >>> cabecera
