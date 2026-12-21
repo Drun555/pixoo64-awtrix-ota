@@ -1,0 +1,340 @@
+# @name VictronEnergy
+# @display 64x64
+# @author dave
+# @version 1.0.0
+# @desc Victron energy flows over Modbus TCP: grid, solar (AC and DC coupled), inverter, battery and loads, with animated arrows.
+# @config host text "GX device IP" default="" hint="192.168.1.50" help="Cerbo GX, Venus GX, Ekrano... Enable Modbus TCP on it: Settings > Services > Modbus TCP"
+# @config sysunit slider "System unit ID" default=100 min=0 max=247 help="Almost always 100 (com.victronenergy.system)"
+# @config batunit slider "Battery unit ID" default=225 min=0 max=247 help="Battery monitor/BMS, used for the temperature. Find it in Settings > Services > Modbus TCP > Available services. 0 = off"
+# @config vbunit slider "VE.Bus unit ID" default=228 min=0 max=247 help="Multi/Quattro, used for the inverter state. Same list as above. 0 = off"
+# @config secs slider "Seconds on screen" default=30 min=0 max=300 help="0 = use the global app duration"
+
+import modbus
+import math
+import string
+
+class VictronEnergy
+  var tid, held
+  var host, sysunit, batunit, vbunit
+  var pv, load, grid, bat, bv, ba, soc, bstate, btemp, vstate
+  var next, nextslow, status, okat
+  var paths, phase, lastt
+  var GLYPH, PYLON, HOUSE
+
+  def init()
+    self.GLYPH = {"0":31599,"1":11415,"2":29671,"3":29647,"4":23497,"5":31183,"6":31215,"7":29257,"8":31727,"9":31695,"-":448,"L":18727,"U":23407,"N":27501,"M":24429,"A":31725,"R":27565,"I":29847,"E":31143,"J":4719,"V":23402,"S":14478,"B":27566,"D":27502,"O":31599,"?":29378,"%":21157,"K":23861,"H":23533,"C":31015,"P":31716,"Y":23186,"G":31087,"T":29842,"W":23421,"F":31140}
+    self.PYLON = ["....#....",
+                  "...###...",
+                  "#########",
+                  "..#.#.#..",
+                  "...###...",
+                  ".#######.",
+                  ".#.#.#.#.",
+                  "..#...#..",
+                  ".#.#.#.#.",
+                  "#...#...#",
+                  "#.......#"]
+    self.HOUSE = [".....r.....",
+                  "....rrr....",
+                  "...rrrrr...",
+                  "..rrrrrrr..",
+                  ".rrrrrrrrr.",
+                  "rrrrrrrrrrr",
+                  ".wwwwwwwww.",
+                  ".wyywwwddw.",
+                  ".wyywwwddw.",
+                  ".wwwwwwddw.",
+                  ".wwwwwwddw."]
+    self.host = string.replace(str(store.get("host",""))," ","")
+    self.sysunit = int(num(store.get("sysunit",100),100))
+    self.batunit = int(num(store.get("batunit",225),225))
+    self.vbunit = int(num(store.get("vbunit",228),228))
+    self.next = 0 self.nextslow = 0 self.okat = 0
+    self.status = size(self.host) ? "Connecting" : "Set GX IP"
+    # Flow paths: pixel lists in the "positive" direction of each flow
+    self.paths = {
+      "grid":  self.mkpath([[13,14],[25,14]]),
+      "pv":    self.mkpath([[14,43],[19,43],[19,15]]),
+      "load":  self.mkpath([[39,14],[49,14]]),
+      "bat":   self.mkpath([[32,20],[32,35]])
+    }
+    self.phase = {"grid":0.0,"pv":0.0,"load":0.0,"bat":0.0}
+    self.lastt = now_ms()
+  end
+
+  def mkpath(pts)
+    var out = []
+    for i:0..size(pts)-2
+      var x = pts[i][0] var y = pts[i][1]
+      var x1 = pts[i+1][0] var y1 = pts[i+1][1]
+      var dx = x1>x ? 1 : (x1<x ? -1 : 0)
+      var dy = y1>y ? 1 : (y1<y ? -1 : 0)
+      while x != x1 || y != y1
+        out.push([x,y]) x += dx y += dy
+      end
+    end
+    out.push(pts[-1])
+    return out
+  end
+
+  # ---- helpers ----------------------------------------------------------
+  # The GX returns 0xFFFF (unsigned) or 0x7FFF (signed) for values that are
+  # not available in a given installation.
+  def u16(v) return v == 65535 ? 0 : v end
+  def s16(v)
+    if v == 32767 return 0 end
+    return v >= 32768 ? v - 65536 : v
+  end
+
+  def gw(c) return (c==":" || c==".") ? 1 : 3 end
+  def tw(s)
+    var w = 0
+    for i:0..size(s)-1 w += self.gw(s[i])+1 end
+    return w-1
+  end
+  def txt(x,y,s,c)
+    for i:0..size(s)-1
+      var ch = s[i]
+      if ch == ":" pixel(x,y+1,c) pixel(x,y+3,c)
+      elif ch == "." pixel(x,y+4,c)
+      elif ch != " "
+        var m = self.GLYPH.find(ch,0)
+        for j:0..14
+          if m & (16384>>j) pixel(x+j%3,y+j/3,c) end
+        end
+      end
+      x += self.gw(ch)+1
+    end
+    return x
+  end
+  def ctxt(cx,y,s,c) return self.txt(cx-self.tw(s)/2,y,s,c) end
+  def bmp(x,y,rows,pal)
+    for r:0..size(rows)-1
+      var row = rows[r]
+      for c:0..size(row)-1
+        var k = pal.find(row[c])
+        if k != nil pixel(x+c,y+r,k) end
+      end
+    end
+  end
+  def watts(v)
+    if v == nil return "--" end
+    v = v < 0 ? -v : v
+    if v >= 10000 return string.format("%.1fK", v/1000.0) end
+    return str(int(v))
+  end
+
+  # ---- data (Modbus TCP) -----------------------------------------------
+  def loop()
+    if !size(self.host) return end
+    var now = now_ms()
+    if now >= self.next
+      self.next = now + 2500
+      modbus.readHoldingRegisters(self.host, 808, 43, /r,e->self.gotsys(r,e), {"unit":self.sysunit})
+    end
+    if now >= self.nextslow
+      self.nextslow = now + 15000
+      if self.batunit > 0
+        modbus.readHoldingRegisters(self.host, 262, 1, /r,e->self.gottemp(r,e), {"unit":self.batunit})
+      end
+      if self.vbunit > 0
+        modbus.readHoldingRegisters(self.host, 31, 1, /r,e->self.gotvb(r,e), {"unit":self.vbunit})
+      end
+    end
+    if self.okat && now - self.okat > 20000 self.status = "No data" end
+  end
+
+  def gotsys(r,e)
+    if e != 0 || !isinstance(r,list) || size(r) < 43
+      if !self.okat self.status = "No connection" end
+      return
+    end
+    var pv = 0
+    for i:0..5 pv += self.u16(r[i]) end                   # 808-813 AC-coupled PV (output + input)
+    self.pv   = pv + self.u16(r[42])                       # 850 DC-coupled PV (MPPT)
+    self.load = self.u16(r[9]) + self.u16(r[10]) + self.u16(r[11])   # 817-819 AC loads
+    self.grid = self.s16(r[12]) + self.s16(r[13]) + self.s16(r[14])  # 820-822 grid (+ import)
+    self.bv   = r[32] == 65535 ? nil : r[32] / 10.0        # 840
+    self.ba   = self.s16(r[33]) / 10.0                     # 841
+    self.bat  = self.s16(r[34])                            # 842 (+ charging)
+    self.soc  = r[35] == 65535 ? nil : r[35]               # 843
+    self.bstate = r[36]                                    # 844 0 idle 1 charging 2 discharging
+    self.okat = now_ms()
+    self.status = ""
+  end
+  def gottemp(r,e)
+    if e == 0 && isinstance(r,list) && size(r) self.btemp = self.s16(r[0]) / 10.0 end
+  end
+  def gotvb(r,e)
+    if e == 0 && isinstance(r,list) && size(r) self.vstate = r[0] end
+  end
+
+  # ---- drawing ---------------------------------------------------------
+  def flow(name, p, col, dt)
+    var path = self.paths[name]
+    var n = size(path)
+    for q:path pixel(q[0],q[1],0x1c3150) end
+    if p == nil return end
+    var a = p < 0 ? -p : p
+    if a < 15 return end
+    var speed = clamp(3.0 + a/120.0, 3.0, 22.0)   # pixels per second
+    var ph = self.phase[name] + (p > 0 ? 1 : -1) * speed * dt / 1000.0
+    ph = ph - int(ph/5.0)*5.0
+    if ph < 0 ph += 5.0 end
+    self.phase[name] = ph
+    var o = int(ph)
+    var dim = ((col >> 1) & 0x7f7f7f)
+    var i = o
+    while i < n
+      pixel(path[i][0],path[i][1],col)
+      var tail = p > 0 ? i-1 : i+1
+      if tail >= 0 && tail < n pixel(path[tail][0],path[tail][1],dim) end
+      i += 5
+    end
+  end
+
+  def sun(cx,cy,t,on)
+    var Y = on ? 0xffd23a : 0x5a5a3a
+    var O = on ? 0xffb02e : 0x4a4a32
+    circle_fill(cx,cy,3,Y)
+    var k = on ? (t/400)%2 : 0
+    pixel(cx,cy-5,k ? Y : O) pixel(cx,cy+5,k ? Y : O) pixel(cx-5,cy,k ? Y : O) pixel(cx+5,cy,k ? Y : O)
+    pixel(cx-4,cy-4,k ? O : Y) pixel(cx+4,cy-4,k ? O : Y) pixel(cx-4,cy+4,k ? O : Y) pixel(cx+4,cy+4,k ? O : Y)
+  end
+
+  def battery(x,y,soc,charging,t)
+    var G = 0x8a93a3
+    rect_fill(x+3,y,4,2,G)
+    rect(x,y+2,10,15,G)
+    rect_fill(x+1,y+3,8,13,0x0b0f16)
+    var c = soc == nil ? 0x555555 : (soc > 50 ? 0x6fd46f : (soc > 20 ? 0xffc93a : 0xff5a4a))
+    var h = soc == nil ? 0 : clamp((soc*13+50)/100,0,13)
+    if h > 0 rect_fill(x+1,y+16-h,8,h,c) end
+    if charging
+      # blinking bolt
+      if (t/500)%2
+        var B = 0xffffff
+        pixel(x+5,y+5,B) pixel(x+4,y+6,B) pixel(x+4,y+7,B) pixel(x+3,y+8,B)
+        pixel(x+4,y+8,B) pixel(x+5,y+8,B) pixel(x+6,y+8,B) pixel(x+5,y+9,B)
+        pixel(x+5,y+10,B) pixel(x+4,y+11,B)
+      end
+    end
+  end
+
+  # ---- own time slot in the rotation ------------------------------------
+  # On show, pause the global rotation and move to the next app after
+  # "secs" seconds. If the app is left earlier (buttons), undo everything.
+  def on_show()
+    self.dwell_stop()
+    var ms = int(num(store.get("secs",30),30)) * 1000
+    if ms <= 0 || settings.get("autoTransition") == false return end
+    rotation.pause()
+    self.held = true
+    self.tid = timer.after(ms, /-> self.dwell_done())
+  end
+  def on_hide() self.dwell_stop() end
+  def dwell_done()
+    self.tid = nil
+    if self.held rotation.resume() self.held = false end
+    rotation.next()
+  end
+  def dwell_stop()
+    if self.tid != nil timer.cancel(self.tid) self.tid = nil end
+    if self.held rotation.resume() self.held = false end
+  end
+
+  # Header (rows 0-7): date, time and day of the week.
+  # The class defines draw_app(); draw() calls it and paints the header on top.
+  var cab_g
+  def draw()
+    self.draw_app()
+    self.cabecera(now_ms())
+  end
+  def cab_txt(x,y,s,c)
+    if self.cab_g == nil
+      self.cab_g = {"0":31599,"1":11415,"2":29671,"3":29647,"4":23497,"5":31183,"6":31215,
+        "7":29257,"8":31727,"9":31695,"-":448,"L":18727,"U":23407,"N":27501,"M":24429,
+        "A":31725,"R":27565,"I":29847,"E":31143,"J":4719,"V":23402,"S":14478,"B":27566,
+        "D":27502,"O":31599,"T":29842,"W":23421,"H":23533,"F":31140}
+    end
+    for i:0..size(s)-1
+      var m = self.cab_g.find(s[i],0)
+      for j:0..14
+        if m & (16384>>j) pixel(x+j%3,y+j/3,c) end
+      end
+      x += 4
+    end
+    return x
+  end
+  def cabecera(t)
+    rect_fill(0,0,64,8,0x000000)
+    if hour() < 0 return end
+    var y = year() var m = month() var d = day()
+    self.cab_txt(1,1,string.format("%02d-%02d",d,m),0x9a9a9a)
+    var x = self.cab_txt(24,1,string.format("%02d",hour()),0xffffff) - 1
+    if (t/500)%2 pixel(x+1,2,0xffffff) pixel(x+1,4,0xffffff) end
+    self.cab_txt(x+3,1,string.format("%02d",minute()),0xffffff)
+    if m < 3 y -= 1 m += 12 end
+    var wd = (y*365+y/4-y/100+y/400+(153*(m-3)+2)/5+d+1)%7
+    self.cab_txt(52,1,["MON","TUE","WED","THU","FRI","SAT","SUN"][wd],0xd59cf0)
+  end
+
+  def draw_app()
+    clear()
+    var t = now_ms()
+    var dt = clamp(t - self.lastt, 0, 200)
+    self.lastt = t
+    var W = 0xffffff var L = 0x8a8a8a
+
+
+    if self.status != "" && !self.okat
+      text((64-text_ink_width(self.status))/2,36,self.status,L)
+      return
+    end
+    var stale = self.status != ""
+
+    # lines and flows
+    var gcol = self.grid != nil && self.grid < 0 ? 0x9be15d : 0xff7a4a
+    var bcol = self.bat != nil && self.bat < 0 ? 0xffb02e : 0x9be15d
+    self.flow("grid", stale ? nil : self.grid, gcol, dt)
+    self.flow("pv",   stale ? nil : self.pv,   0xffd23a, dt)
+    self.flow("load", stale ? nil : self.load, 0x8fd0ff, dt)
+    self.flow("bat",  stale ? nil : self.bat,  bcol, dt)
+
+    # nodes
+    self.bmp(3,9,self.PYLON,{"#":0xb8c0cc})
+    var invc = (self.vstate == 2 || stale) ? 0xff5a4a : 0x4a8fe0
+    rect(27,9,11,11,invc)
+    # sine wave; it moves while the inverter/charger is running
+    var run = !stale && self.vstate != nil && self.vstate >= 3
+    var ph = run ? t*0.006 : 0.0
+    for k:0..8
+      var yy = 14 - int(math.sin(k*0.698 - ph)*2.6 + (math.sin(k*0.698 - ph) < 0 ? -0.5 : 0.5))
+      pixel(28+k,yy,0xdfe9f7)
+    end
+    self.bmp(51,9,self.HOUSE,{"r":0xe0604a,"w":0xdfe4ea,"y":0xffd23a,"d":0x8a5a3a})
+    self.sun(8,43,t,self.pv != nil && self.pv > 15)
+    self.battery(27,37,self.soc, self.bat != nil && self.bat > 15, t)
+
+    # values
+    var VC = stale ? 0x555555 : W
+    self.ctxt(7,23,self.watts(self.grid), stale ? VC : (self.grid != nil && self.grid < -15 ? 0x9be15d : W))
+    self.ctxt(56,23,self.watts(self.load),VC)
+    self.ctxt(8,51,self.watts(self.pv), stale ? VC : 0xffe27a)
+    self.ctxt(32,57,self.soc == nil ? "--" : str(self.soc)+"%",VC)
+
+    # battery details (bottom right)
+    var bx = 42
+    var bw = self.bat == nil ? "--" : self.watts(self.bat)
+    var nx = self.txt(bx,38,bw, stale ? VC : bcol) self.txt(nx+1,38,"W",L)
+    nx = self.txt(bx,45,self.bv == nil ? "--" : string.format("%.1f",self.bv),VC) self.txt(nx+1,45,"V",L)
+    var ba = self.ba == nil ? nil : (self.ba < 0 ? -self.ba : self.ba)
+    nx = self.txt(bx,52,ba == nil ? "--" : string.format("%.1f",ba),VC) self.txt(nx+1,52,"A",L)
+    if self.btemp != nil
+      nx = self.txt(bx,59,str(int(self.btemp+0.5)),VC)
+      pixel(nx,59,L) self.txt(nx+2,59,"C",L)
+    end
+  end
+end
+
+return VictronEnergy()
