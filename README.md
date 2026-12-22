@@ -24,7 +24,7 @@ This repo contains a highly experimental tool to flash the custom firmware to yo
    | `f.divoom-gz.com` | your computer IP |
    | `fin.divoom-gz.com` | your computer IP |
 
-3. Download [last release of the server](https://github.com/Drun555/pixoo64-awtrix-ota/releases/) and [AWTRIX-Pixoo64-c9bd259.bin](https://github.com/Drun555/pixoo64-awtrix-ota/blob/main/AWTRIX-Pixoo64-c9bd259.bin) from this repo, then place it next to the `awtrix-ota` executable.
+3. Download [last release of the server](https://github.com/Drun555/pixoo64-awtrix-ota/releases/) and [AWTRIX-Pixoo64-0b7ccfd.bin](https://github.com/Drun555/pixoo64-awtrix-ota/blob/main/AWTRIX-Pixoo64-0b7ccfd.bin) from this repo, then place it next to the `awtrix-ota` executable.
 
 4. **Flush the DNS cache on your computer:**
    - Windows: `ipconfig /flushdns`
@@ -34,7 +34,7 @@ This repo contains a highly experimental tool to flash the custom firmware to yo
 5. **Start the awtrix-ota server:**
 
    ```sh
-   ./awtrix-ota --firmware ./AWTRIX-Pixoo64-c9bd259.bin --host-ip 192.168.X.X
+   ./awtrix-ota --firmware ./AWTRIX-Pixoo64-0b7ccfd.bin --host-ip 192.168.X.X
    ```
 
    Replace `192.168.X.X` with your computer's local IP. On Windows, run Terminal as administrator. On Linux or macOS you may need `sudo`.

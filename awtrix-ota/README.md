@@ -21,7 +21,7 @@
 В этом примере адрес компьютера — `192.168.1.25`, адрес рамки — `192.168.1.60`.
 
 ```sh
-sudo ./awtrix-ota --firmware "./AWTRIX-Pixoo64-c9bd259.bin" --host-ip 192.168.1.25 --device-ip 192.168.1.60
+sudo ./awtrix-ota --firmware "./AWTRIX-Pixoo64-0b7ccfd.bin" --host-ip 192.168.1.25 --device-ip 192.168.1.60
 ```
 
 На указанном IP компьютера должны быть свободны **три TCP-порта**. Разрешите входящие подключения от рамки к каждому из них.
@@ -117,13 +117,13 @@ sudo ./awtrix-ota --firmware "./AWTRIX-Pixoo64-c9bd259.bin" --host-ip 192.168.1.
 В Linux и macOS откройте терминал в каталоге распакованного архива. Проверьте образ без запуска сети:
 
 ```sh
-./awtrix-ota --firmware "./AWTRIX-Pixoo64-c9bd259.bin" --check
+./awtrix-ota --firmware "./AWTRIX-Pixoo64-0b7ccfd.bin" --check
 ```
 
 В Windows PowerShell используйте исполняемый файл с расширением .exe:
 
 ```powershell
-.\awtrix-ota.exe --firmware ".\AWTRIX-Pixoo64-c9bd259.bin" --check
+.\awtrix-ota.exe --firmware ".\AWTRIX-Pixoo64-0b7ccfd.bin" --check
 ```
 
 Перед запуском проверяются размер слота 0x280000, magic и идентификатор ESP32, дескриптор приложения, длины сегментов, XOR, встроенный SHA-256 и маркер AWTRIX-NG-IMAGE/pixoo64. Полные дампы SPI, объединённые установочные файлы USB и образы других плат не принимаются. Проверки целостности не удостоверяют происхождение файла.
