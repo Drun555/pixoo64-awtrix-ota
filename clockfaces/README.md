@@ -22,3 +22,4 @@ Take a look at other ones at [Awtrix Hub](https://awtrix.de/scripts), they are a
 | ![Snowfall](Snowfall_64x64.gif) | [Snowfall](Snowfall.ax) | Snowflakes. You can set the number of flakes in the settings. |
 | ![ToDoList](ToDoList_64x64.gif) | [ToDoList](ToDoList.ax) | Home Assistant: a scrolling to-do list |
 | ![Today](Today_64x64.gif) | [Today](Today.ax) | Home Assistant: shows next calendar event |
+| ![Weather](Weather_64x64.gif) | [Weather](Weather.ax) | Clock, current weather and 4-day forecast for your city, from Open-Meteo (no API key) |
